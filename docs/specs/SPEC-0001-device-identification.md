@@ -64,8 +64,8 @@ related: [ADR-0003]
 
 ## 驗收條件
 
-- [x] **AC-1**：`hardware/cyl-6602/usb-descriptors.md` 含 VID、PID、字串描述、interface class、endpoints，標記 `[已驗證]`（註：`iManufacturer` 待綁定 WinUSB 後以 `libusb` 複驗）
-- [ ] **AC-2**：`usb-protocol.md` 中每個 request 都標記為 `[已驗證]` 或被移除 / 更正（目前已完成靜態分析，待實機封包驗證）
+- [x] **AC-1**：`hardware/cyl-6602/usb-descriptors.md` 含 VID、PID、字串描述、interface class、endpoints，標記 `[已驗證]`
+- [ ] **AC-2**：`usb-protocol.md` 中每個 request 都標記為 `[已驗證]` 或被移除 / 更正（USB 層已實測通過；待邏輯分析儀 / 接燈驗證線路輸出）
 - [x] **AC-3**：有一份研究紀錄，描述用什麼工具、怎麼接線、看到什麼結果（[2026-12-22 研究紀錄](../research/2026-12-22-cyl6602-phase0-analysis.md)）
 - [ ] **AC-4**：Given 一顆燈 patch 在位址 1，When 送出 channel 1 = 255，Then 燈有對應反應
 - [ ] **AC-5**：OUT1 / OUT2 的關係寫進 `hardware/cyl-6602/README.md`

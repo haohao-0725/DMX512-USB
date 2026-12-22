@@ -2,6 +2,7 @@
 # Local scratch space (never committed). Agents may use it freely.
 # ---------------------------------------------------------------
 /.local/
+/origin_data_ref/
 *.local.*
 *.tmp
 *.bak

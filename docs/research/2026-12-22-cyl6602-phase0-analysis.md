@@ -101,12 +101,17 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
   - USB 外殼 ↔ XLR OUT1（使用者量的孔）不導通。
   - `6N137 Pin 5 (GND)` ↔ `ATmega8A GND` ↔ `SN75176BP Pin 5 (GND)` **有導通**。
   - `6N137 Pin 8 (VCC)` ↔ `SN75176BP Pin 8 (VCC)` ↔ `ATmega8A VCC` **有導通**。
-- **XLR 接腳複測（第二次量測，已雙重交叉驗證，兩邊 SN75176BP 一致）**：
-  - `SN75176BP Pin 6 (A)` ↔ `XLR 3`（約 10 Ω）
-  - `SN75176BP Pin 7 (B)` ↔ `XLR 1`（約 10 Ω）
-  - `SN75176BP Pin 5 (GND)` ↔ `XLR 2`（約 0.4 Ω）
-  - `USB-B Pin 4 (GND)` ↔ USB 金屬外殼 **導通**，且 ↔ **`XLR 2` 導通**（解釋先前「USB 外殼 ↔ XLR 1 不導通」）。
-  - 兩組白底藍紋排線皆為防呆插頭，無法反插。
+- **XLR 接腳最終複測（第三次量測，含孔間電阻交叉驗證，完全自洽）**：
+  - `XLR 2 ↔ 3` = **`140 Ω`**（兩顆 `10.5 Ω` + `120 Ω` 終端電阻）
+  - `XLR 1 ↔ 2` = **`23 kΩ`**、`XLR 1 ↔ 3` = **`23 kΩ`**（對稱）
+  - `SN75176BP Pin 5 (GND)` ↔ **`XLR 1`**（`0.4 Ω`）
+  - `SN75176BP Pin 7 (B / Data−)` ↔ **`XLR 2`**（`10.5 Ω`；對 `XLR 3` 為 `133 Ω`）
+  - `SN75176BP Pin 6 (A / Data+)` ↔ **`XLR 3`**（`10.5 Ω`；對 `XLR 2` 為 `133 Ω`）
+  - 說明：前兩次量測誤將 XLR-3 母座正／背面視角的 `1`、`2` 記反（`3` 在正下方對稱未錯）；加上孔間電阻後確認完全符合標準 DMX512 XLR-3。
+- **LED 接法**：
+  - **綠燈**：接 `5V`（電源指示燈，插上即亮）。
+  - **紅燈**：負極經 `1K` 電阻接 **`ATmega8A Pin 23 (PC0 / ADC0)`**（Active-Low 狀態 / 資料指示燈，實際亮滅時機待 USB 實測）。
+- **兩組排線**：皆為白底藍紋 3 芯防呆插頭，不可反插。
 - **SS14 接法**：`USB 5V` 接 `SS14` 有橫條紋端（陰極），無橫條紋端（陽極，絲印 `+`）接 USB 金屬外殼 / GND（跨接 5V–GND 反接保護 / 箝位二極體，而非串聯於電源路徑）。
 - **120 Ω 終端電阻**：兩組 `120R` 兩端皆確實跨接在對應 `SN75176BP` 的 `Pin 6 (A)` 與 `Pin 7 (B)` 之間。
 - **TXD 路徑**：`ATmega8A Pin 31 (PD1 / TXD)` 與 `74HC04D Pin 5 (3A)` 導通。
@@ -119,7 +124,8 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
 
 - [已驗證] CYL-6602 **不是**標準 uDMX（`16C0:05DC`），而是衍生/客製版：**`VID=0x2008`、`PID=0x1066`、`bcdDevice=0x0505`、Serial `USB-DMX512001`、Low-Speed USB 1.1、0 endpoint**。
 - [已驗證] 雖然有兩顆 6N137 光耦且原廠文件宣稱「光電隔離」，但 **PCB 背面無隔離電源、兩側 VCC 與 GND 皆導通**，因此**實際上沒有電氣隔離**。
-- [已驗證] **XLR 1/2 接腳為非標準排列**（兩組輸出皆為：`XLR 1 = B / Data− (10 Ω)`、`XLR 2 = Common / GND (0.4 Ω)`、`XLR 3 = A / Data+ (10 Ω)`，且 `USB-B Pin 4 GND ↔ USB 外殼 ↔ XLR 2` 皆導通），與標準 DMX512 XLR-3（1=GND, 2=Data−, 3=Data+）對調了 1 與 2。接標準燈具前需特別注意（必要時需 1↔2 交換轉接線或修正子板接線）。
+- [已驗證] **XLR 接腳為標準 DMX512 XLR-3 排列**（`XLR 1 = Common/GND (0.4 Ω)`、`XLR 2 = B/Data− (10.5 Ω)`、`XLR 3 = A/Data+ (10.5 Ω)`；`2↔3 = 140 Ω`、`1↔2 ≈ 1↔3 ≈ 23 kΩ`），**無須反接或做轉接線**。先前兩次記錄誤將母座正／背面 `1`、`2` 記反。
+- [已驗證] **綠燈**接 `5V`（電源燈）；**紅燈**負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（Active-Low 狀態燈，觸發條件待 USB 實測）。
 - [已驗證] `SS14` 跨接於 `5V`（陰極橫條紋）與 `GND`（陽極無橫條紋）之間，作反接保護 / 箝位。
 - [已驗證] 兩組 `120R` 終端電阻皆跨接在 `SN75176BP` 的 `Pin 6 (A)` 與 `Pin 7 (B)` 之間。
 - [已驗證] `ATmega8A Pin 31 (TXD)` → `74HC04D Pin 5 (3A)`。
@@ -133,5 +139,6 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
 
 - [x] 回寫到 `hardware/cyl-6602/{README,components,circuit,usb-protocol,usb-descriptors}.md`
 - [x] 回寫到 `docs/specs/SPEC-0001-device-identification.md` 與 `docs/roadmap.md`
-- [x] 複測確認 XLR 1 / 2 / 3（雙重交叉驗證完成：`1=B, 2=GND, 3=A`）
-- [ ] 使用者同意後，以 Zadig 將 `USBDMX512`（目前無 driver）綁定至 `WinUSB`，撰寫 `tools/usb-probe/` 實機驗證字串描述、握手 `0x11` 與資料傳送 `rand_byte ^ 0x02`
+- [x] 最終複測確認 XLR 1 / 2 / 3（含孔間電阻 `2↔3 = 140 Ω`，確認為標準 DMX512 XLR-3）
+- [x] 確認綠 / 紅 LED 硬體接法（綠燈 = 5V 電源燈，紅燈 = 負極經 1K 接 `ATmega8A Pin 23`）
+- [ ] 使用者同意後，以 Zadig 將 `USBDMX512`（目前無 driver）綁定至 `WinUSB`，撰寫 `tools/usb-probe/` 實機驗證字串描述、握手 `0x11`、資料傳送 `rand_byte ^ 0x02` 與紅燈反應

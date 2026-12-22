@@ -11,7 +11,7 @@
 | USB 身分 | VID `0x2008` / PID `0x1066` / `bcdDevice` `0x0505` / Serial `USB-DMX512001` | [已驗證] [usb-descriptors.md](usb-descriptors.md) |
 | 輸入 | 1 × USB Type-B（Low-Speed USB 1.1，0 endpoint，僅 EP0） | [已驗證] 照片 05、[usb-descriptors.md](usb-descriptors.md) |
 | 輸出 | 2 × XLR 3-pin 母座（DMX OUT1、DMX OUT2），附 PUSH 卡榫；子板版本 `V1.0` | [已驗證] 照片 06、使用者目視確認 |
-| 面板指示燈 | 紅 / 綠 LED 各一（直焊主 PCB）；剛插上 USB 時綠燈亮 | [已驗證] 照片 04/05、使用者實測 |
+| 面板指示燈 | 綠燈接 `5V`（電源燈，插上即亮）；紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（Active-Low 狀態燈） | [已驗證] 照片 04/05、使用者實測 |
 | 供電 | USB bus power（descriptor 宣告 500 mA），無外部電源 | [已驗證] 照片、[usb-descriptors.md](usb-descriptors.md) |
 | MCU | Atmel / Microchip ATmega8A，TQFP-32（`ATMEGA8A / U-TH / 354 9L / 23248UV`） | [已驗證] 照片 03 |
 | 時脈 | 12.000 MHz 石英振盪器 | [已驗證] 照片 03 |
@@ -24,8 +24,10 @@
 | 原廠驅動 | `libusb-win32 1.2.2.0`（2010 年，`Sun-light.inf`，無有效簽章）；目前電腦尚未綁定 driver | [已驗證] 原廠檔案與 PnP 查詢 |
 
 > [!WARNING]
-> - 原廠文件宣稱「光電隔離」，但實測 **6N137 兩側共 VCC / 共 GND 且無隔離電源模組**，實際上沒有電氣隔離；現場使用需留意接地迴路。
-> - **已複測確認：XLR 1 / 2 為非標準對調接腳**（兩組輸出皆為 `1 = B / Data− (10 Ω)`、`2 = Common / GND (0.4 Ω)`、`3 = A / Data+ (10 Ω)`；與 `USB-B Pin 4 GND` 導通的是 **XLR 2**）。接標準 DMX512 燈具（1=GND, 2=Data−, 3=Data+）前務必注意，建議製作 1↔2 交換轉接線或修正子板接線（見 [circuit.md](circuit.md#rs-485-輸出)）。
+> 原廠文件宣稱「光電隔離」，但實測 **6N137 兩側共 VCC / 共 GND 且無隔離電源模組**，實際上沒有電氣隔離；正式演出建議在輸出端外接 DMX 光電隔離分配器。
+
+> [!NOTE]
+> 經第三次含孔間電阻複測（`2↔3 = 140 Ω`），**XLR 1 / 2 / 3 確認為標準 DMX512 排列**（`1=GND`、`2=Data−`、`3=Data+`），先前誤將正/背面 `1`、`2` 記反；無須反接。
 
 ## 文件索引
 
@@ -46,9 +48,9 @@
 - [x] VID / PID / Serial / Config descriptor → [usb-descriptors.md](usb-descriptors.md)
 - [x] USB 端與 DMX 端是否電氣隔離 → **否**（VCC/GND 導通，背面無隔離電源）
 - [x] 原廠驅動類型與協定靜態分析 → `libusb-win32 1.2.2.0`（無簽章）、握手 `0x11` + `rand_byte ^ 0x02`
-- [x] **複測 XLR 1 / 2 / 3 接腳對應** → **已確認非標準**（`1=B, 2=GND, 3=A`；`USB-B Pin 4 GND ↔ 外殼 ↔ XLR 2`）
-- [ ] 綁定 WinUSB 後實機確認 `iManufacturer` 字串、握手 `0x11` 與 DMX 資料傳送（以及 `wIndex > 0` 區段寫入）
+- [x] **確認 XLR 1 / 2 / 3 接腳對應** → **標準 DMX512 XLR-3**（`1=GND, 2=Data−, 3=Data+`；`2↔3 = 140 Ω`）
+- [x] **確認綠 / 紅 LED 硬體接法** → 綠燈接 `5V`（電源燈）、紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`
+- [ ] 綁定 WinUSB 後實機確認 `iManufacturer` 字串、握手 `0x11`、DMX 資料傳送（以及 `wIndex > 0` 區段寫入）與紅燈閃爍條件
 - [ ] 接燈確認 OUT1 / OUT2 是否為同一個 universe 鏡像
-- [ ] 紅燈在什麼情況下亮起 / 閃爍
 - [ ] 量測實際可達最大幀率
 - [ ] （選做）確認 `6-pin ISP` 接腳順序

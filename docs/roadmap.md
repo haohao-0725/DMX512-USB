@@ -23,7 +23,7 @@ flowchart LR
 - [ ] 綁定 WinUSB 並實機驗證客製 uDMX 衍生協定（`0x11` 握手 + `rand_byte ^ 0x02`，見 [usb-protocol.md](../hardware/cyl-6602/usb-protocol.md)）
 - [ ] 確認 DMX OUT1 / OUT2 是同一個 universe 的鏡像，還是兩個獨立 universe
 - [x] 確認 USB 端與 DMX 端是否真的電氣隔離（**無隔離**：背面無隔離電源，VCC/GND 導通）
-- [x] 複測 XLR 1 / 2 / 3 接腳對應（**確認非標準**：`1=B, 2=GND, 3=A`）
+- [x] 確認 XLR 1 / 2 / 3 接腳對應（**標準 DMX512**：`1=GND, 2=Data−, 3=Data+`，`2↔3 = 140 Ω`）
 - [ ] （選做）用邏輯分析儀量測 break / MAB / 幀率
 - [ ] 決定技術棧：讓 [ADR-0003](adr/0003-tech-stack.md) 進入 Accepted
 

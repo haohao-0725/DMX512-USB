@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Pre-commit guard. Rules: docs/conventions/git.md
+set -u
+fail=0
+
+# 1) Do not commit directly on main (except merge-conflict resolutions).
+#    Escape hatch for trivial changes: ALLOW_MAIN=1 git commit ...
+branch=$(git symbolic-ref --short HEAD 2>/dev/null || echo "")
+git_dir=$(git rev-parse --git-dir)
+if [ "$branch" = "main" ] && [ ! -f "$git_dir/MERGE_HEAD" ] && [ "${ALLOW_MAIN:-0}" != "1" ]; then
+  echo "pre-commit: direct commits on 'main' are blocked." >&2
+  echo "            create a branch:  git switch -c <type>/<topic>" >&2
+  echo "            (trivial docs fix only: ALLOW_MAIN=1 git commit ...)" >&2
+  fail=1
+fi
+
+max_bytes=$((5 * 1024 * 1024))
+
+while IFS= read -r -d '' f; do
+  # 2) Block large files.
+  size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$max_bytes" ]; then
+    echo "pre-commit: '$f' is $((size / 1024)) KiB (> 5 MiB). Keep it out of git or ask the user." >&2
+    fail=1
+  fi
+
+  # 3) Block obvious secrets.
+  case "$f" in
+    .env|.env.*|*/.env|*/.env.*)
+      case "$f" in *.env.example) ;; *)
+        echo "pre-commit: refusing to commit secret-like file '$f'." >&2; fail=1 ;;
+      esac ;;
+    *.pem|*.key|*.keystore|*.jks)
+      echo "pre-commit: refusing to commit secret-like file '$f'." >&2; fail=1 ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACM -z)
+
+# 4) Block leftover merge-conflict markers in staged text.
+if git diff --cached --diff-filter=ACM -U0 | grep -Eq '^\+(<<<<<<<|>>>>>>>)( |$)'; then
+  echo "pre-commit: conflict markers found in staged changes." >&2
+  fail=1
+fi
+
+exit $fail

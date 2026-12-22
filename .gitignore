@@ -1,0 +1,68 @@
+# ---------------------------------------------------------------
+# Local scratch space (never committed). Agents may use it freely.
+# ---------------------------------------------------------------
+/.local/
+*.local.*
+*.tmp
+*.bak
+*.log
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+$RECYCLE.BIN/
+
+# Editors / IDEs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.iml
+*.swp
+
+# Secrets (also blocked by .githooks/pre-commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+
+# ---------------------------------------------------------------
+# Build outputs for candidate stacks (see docs/adr/0003-tech-stack.md)
+# Trim this list after the stack is decided.
+# ---------------------------------------------------------------
+# Node / TypeScript
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Rust
+target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# JVM / Kotlin / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+captures/*.hprof
+
+# AVR firmware build
+firmware/**/*.o
+firmware/**/*.elf
+firmware/**/*.map
+firmware/**/*.lss

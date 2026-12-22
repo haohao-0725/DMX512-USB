@@ -1,0 +1,55 @@
+# Normalize all text files to LF in the repository.
+* text=auto eol=lf
+
+# Windows-native scripts keep CRLF in the working tree.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Git hooks and shell scripts MUST be LF or Git Bash cannot run them.
+.githooks/* text eol=lf
+*.sh        text eol=lf
+
+# Images / media
+*.jpg   binary
+*.jpeg  binary
+*.png   binary
+*.gif   binary
+*.webp  binary
+*.ico   binary
+*.svg   text
+*.mp4   binary
+*.wav   binary
+*.mp3   binary
+*.flac  binary
+
+# Documents
+*.pdf   binary
+
+# Fonts
+*.ttf   binary
+*.otf   binary
+*.woff  binary
+*.woff2 binary
+
+# Firmware / hardware artifacts
+*.hex   text eol=lf
+*.bin   binary
+*.elf   binary
+*.eep   binary
+
+# Captures (USB / logic analyzer)
+*.pcap   binary
+*.pcapng binary
+*.sal    binary
+*.logicdata binary
+
+# Archives / executables (vendor drivers etc.)
+*.zip  binary
+*.7z   binary
+*.rar  binary
+*.exe  binary
+*.dll  binary
+*.sys  binary
+*.cat  binary
+*.apk  binary

@@ -101,10 +101,15 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
   - USB 外殼 ↔ XLR OUT1（使用者量的孔）不導通。
   - `6N137 Pin 5 (GND)` ↔ `ATmega8A GND` ↔ `SN75176BP Pin 5 (GND)` **有導通**。
   - `6N137 Pin 8 (VCC)` ↔ `SN75176BP Pin 8 (VCC)` ↔ `ATmega8A VCC` **有導通**。
-- **XLR 接腳量測（兩邊 SN75176BP 一致）**：
+- **XLR 接腳複測（第二次量測，已雙重交叉驗證，兩邊 SN75176BP 一致）**：
   - `SN75176BP Pin 6 (A)` ↔ `XLR 3`（約 10 Ω）
   - `SN75176BP Pin 7 (B)` ↔ `XLR 1`（約 10 Ω）
   - `SN75176BP Pin 5 (GND)` ↔ `XLR 2`（約 0.4 Ω）
+  - `USB-B Pin 4 (GND)` ↔ USB 金屬外殼 **導通**，且 ↔ **`XLR 2` 導通**（解釋先前「USB 外殼 ↔ XLR 1 不導通」）。
+  - 兩組白底藍紋排線皆為防呆插頭，無法反插。
+- **SS14 接法**：`USB 5V` 接 `SS14` 有橫條紋端（陰極），無橫條紋端（陽極，絲印 `+`）接 USB 金屬外殼 / GND（跨接 5V–GND 反接保護 / 箝位二極體，而非串聯於電源路徑）。
+- **120 Ω 終端電阻**：兩組 `120R` 兩端皆確實跨接在對應 `SN75176BP` 的 `Pin 6 (A)` 與 `Pin 7 (B)` 之間。
+- **TXD 路徑**：`ATmega8A Pin 31 (PD1 / TXD)` 與 `74HC04D Pin 5 (3A)` 導通。
 - **V-USB 與 RS-485 致能腳位**：
   - `USB-B Pin 2 (D−)` → `ATmega8A Pin 1 (PD3)`，且 `1.5 kΩ` 上拉接此線。
   - `USB-B Pin 3 (D+)` → `ATmega8A Pin 32 (PD2 / INT0)`。
@@ -114,16 +119,19 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
 
 - [已驗證] CYL-6602 **不是**標準 uDMX（`16C0:05DC`），而是衍生/客製版：**`VID=0x2008`、`PID=0x1066`、`bcdDevice=0x0505`、Serial `USB-DMX512001`、Low-Speed USB 1.1、0 endpoint**。
 - [已驗證] 雖然有兩顆 6N137 光耦且原廠文件宣稱「光電隔離」，但 **PCB 背面無隔離電源、兩側 VCC 與 GND 皆導通**，因此**實際上沒有電氣隔離**。
+- [已驗證] **XLR 1/2 接腳為非標準排列**（兩組輸出皆為：`XLR 1 = B / Data− (10 Ω)`、`XLR 2 = Common / GND (0.4 Ω)`、`XLR 3 = A / Data+ (10 Ω)`，且 `USB-B Pin 4 GND ↔ USB 外殼 ↔ XLR 2` 皆導通），與標準 DMX512 XLR-3（1=GND, 2=Data−, 3=Data+）對調了 1 與 2。接標準燈具前需特別注意（必要時需 1↔2 交換轉接線或修正子板接線）。
+- [已驗證] `SS14` 跨接於 `5V`（陰極橫條紋）與 `GND`（陽極無橫條紋）之間，作反接保護 / 箝位。
+- [已驗證] 兩組 `120R` 終端電阻皆跨接在 `SN75176BP` 的 `Pin 6 (A)` 與 `Pin 7 (B)` 之間。
+- [已驗證] `ATmega8A Pin 31 (TXD)` → `74HC04D Pin 5 (3A)`。
 - [已驗證] 兩顆 SN75176BP 的 `DE` / `/RE` 皆接 `VCC`（常駐 TX），硬體不支援 RDM。
 - [已驗證] V-USB 腳位為 `D+ = PD2 (INT0, Pin 32)`、`D− = PD3 (Pin 1)`、`1.5 kΩ` 上拉 `D−`。
 - [已驗證] 主 PCB 四顆 `1K` 電阻皆為 `102`（1 kΩ），先前誤讀成 `201`；兩顆 LED 直接焊在主 PCB 上。
 - [已驗證（靜態分析）] 原廠協定為：先以 `0xC0 / bRequest=0x11` 做 `rand_byte` challenge-response 握手，再以 `0x40 / bRequest=(rand_byte ^ 0x02)` 傳送 DMX 資料（`wValue=count`, `wIndex=start_index`）；**尚待綁定 WinUSB 後實機送封包驗證**。
-- [待確認] **XLR 1/2/3 量測結果為非標準排列**（`Pin 5 GND → XLR 2`、`Pin 7 B → XLR 1`、`Pin 6 A → XLR 3`），與標準 DMX512 XLR-3（1=GND, 2=Data−, 3=Data+）不同；也可能是量測時將公/母座或子板 1/2/3 編號讀反，需要複測確認。這同時也可能解釋為何「USB 外殼 ↔ XLR OUT1 不導通」。
 - [待確認] `String[1]` / `String[2]` 字串描述實測、`OUT1`/`OUT2` 是否鏡像、紅燈行為、實際最大幀率、實機接燈驗證。
 
 ## 後續
 
 - [x] 回寫到 `hardware/cyl-6602/{README,components,circuit,usb-protocol,usb-descriptors}.md`
 - [x] 回寫到 `docs/specs/SPEC-0001-device-identification.md` 與 `docs/roadmap.md`
-- [ ] 使用者確認是否複測 XLR 1 / 2 / 3（依母座塑膠面數字對 `USB-B Pin 4` 與 `SN75176BP Pin 5/6/7`）
+- [x] 複測確認 XLR 1 / 2 / 3（雙重交叉驗證完成：`1=B, 2=GND, 3=A`）
 - [ ] 使用者同意後，以 Zadig 將 `USBDMX512`（目前無 driver）綁定至 `WinUSB`，撰寫 `tools/usb-probe/` 實機驗證字串描述、握手 `0x11` 與資料傳送 `rand_byte ^ 0x02`

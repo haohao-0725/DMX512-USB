@@ -13,4 +13,4 @@
 
 | 日期 | 主題 | 結論 |
 | --- | --- | --- |
-| [2026-12-22](2026-12-22-cyl6602-phase0-analysis.md) | CYL-6602 照片複查、電表量測、USB descriptor 與原廠 DLL 靜態分析 | 確認 `VID_2008:PID_1066`、無隔離、DE/RE 常駐 TX、協定為 `0x11` 握手 + `rand_byte ^ 0x02`；XLR 1/2/3 與實機封包待驗證 |
+| [2026-12-22](2026-12-22-cyl6602-phase0-analysis.md) | CYL-6602 照片複查、電表量測、USB descriptor 與原廠 DLL 靜態分析 | 確認 `VID_2008:PID_1066`、無隔離、DE/RE 常駐 TX、XLR 1/2 對調非標準、SS14 箝位、TXD→74HC04D Pin 5、協定 `0x11` + `rand_byte ^ 0x02` |

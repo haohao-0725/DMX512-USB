@@ -25,7 +25,7 @@
 
 > [!WARNING]
 > - 原廠文件宣稱「光電隔離」，但實測 **6N137 兩側共 VCC / 共 GND 且無隔離電源模組**，實際上沒有電氣隔離；現場使用需留意接地迴路。
-> - 電表量測 XLR 接腳出現非標準排列（`Pin 5 GND → XLR 2`、`Pin 7 B → XLR 1`、`Pin 6 A → XLR 3`），**接燈前請務必複測確認**（見 [circuit.md](circuit.md#rs-485-輸出)）。
+> - **已複測確認：XLR 1 / 2 為非標準對調接腳**（兩組輸出皆為 `1 = B / Data− (10 Ω)`、`2 = Common / GND (0.4 Ω)`、`3 = A / Data+ (10 Ω)`；與 `USB-B Pin 4 GND` 導通的是 **XLR 2**）。接標準 DMX512 燈具（1=GND, 2=Data−, 3=Data+）前務必注意，建議製作 1↔2 交換轉接線或修正子板接線（見 [circuit.md](circuit.md#rs-485-輸出)）。
 
 ## 文件索引
 
@@ -46,9 +46,9 @@
 - [x] VID / PID / Serial / Config descriptor → [usb-descriptors.md](usb-descriptors.md)
 - [x] USB 端與 DMX 端是否電氣隔離 → **否**（VCC/GND 導通，背面無隔離電源）
 - [x] 原廠驅動類型與協定靜態分析 → `libusb-win32 1.2.2.0`（無簽章）、握手 `0x11` + `rand_byte ^ 0x02`
-- [ ] **複測 XLR 1 / 2 / 3 接腳對應**（依母座塑膠面模印編號對 `SN75176BP Pin 5/6/7` 與 `USB-B Pin 4`）
+- [x] **複測 XLR 1 / 2 / 3 接腳對應** → **已確認非標準**（`1=B, 2=GND, 3=A`；`USB-B Pin 4 GND ↔ 外殼 ↔ XLR 2`）
 - [ ] 綁定 WinUSB 後實機確認 `iManufacturer` 字串、握手 `0x11` 與 DMX 資料傳送（以及 `wIndex > 0` 區段寫入）
 - [ ] 接燈確認 OUT1 / OUT2 是否為同一個 universe 鏡像
 - [ ] 紅燈在什麼情況下亮起 / 閃爍
 - [ ] 量測實際可達最大幀率
-- [ ] （選做）確認 `6-pin ISP` 接腳順序、`74HC04D` 輸入來源是否為 `PD1 (TXD, Pin 31)`
+- [ ] （選做）確認 `6-pin ISP` 接腳順序

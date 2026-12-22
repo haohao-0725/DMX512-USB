@@ -4,7 +4,7 @@
 
 | 工具 | 用途 | 狀態 |
 | --- | --- | --- |
-| `usb-probe/` | 列出 USB 裝置、讀 descriptor、發送測試 vendor request | Phase 0 待建立 |
+| [usb-probe/](usb-probe/README.md) | 讀取 WinUSB descriptor、驗證 `0x11` 握手、送出 DMX 測試幀與量測幀率 | Phase 0 已實測 |
 | `dmx-monitor/` | 顯示正在送出的 universe 內容 | 未規劃 |
 
 ## 規則

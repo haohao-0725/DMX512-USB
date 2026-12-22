@@ -1,59 +1,71 @@
 # CYL-6602 USB 協定
 
-狀態：**全部為 [推測]**，待 [SPEC-0001](../../docs/specs/SPEC-0001-device-identification.md) 驗證。
+更新：2026-12-22。已透過靜態反組譯原廠 `Easy lighting control/USB-DMX.dll` 與 `Software/Martin Lightjockey/MartinUSB.dll` 揭開完整協定（詳見 [研究紀錄](../../docs/research/2026-12-22-cyl6602-phase0-analysis.md)）。
 
-## 主要假設：uDMX 相容
+**狀態**：協定格式為 `[已驗證（靜態分析）]`，**尚未在實體 CYL-6602 上發送封包實測**（因目前 Windows 未綁定 WinUSB / libusb0 driver）。
 
-依據：電路與 uDMX 參考設計相同（ATmega8 + 12 MHz + V-USB + RS-485），且市售同類產品多宣稱可搭配支援 uDMX 的軟體。
+## 結論：不是標準 uDMX，而是客製握手 + XOR 混淆版
 
-### 預期的 USB 身分
+| 欄位 | 標準 uDMX | CYL-6602 實測 / 原廠 DLL | 可信度 |
+| --- | --- | --- | --- |
+| VID | `0x16C0` | **`0x2008`** | [已驗證] [usb-descriptors.md](usb-descriptors.md) |
+| PID | `0x05DC` | **`0x1066`** | [已驗證] [usb-descriptors.md](usb-descriptors.md) |
+| `bcdDevice` | — | **`0x0505`** | [已驗證] |
+| Manufacturer | `www.anyma.ch` | `"Sun-light"` | [待確認（DLL 比對值）] |
+| Product | `uDMX` | `"USBDMX512"` | [已驗證（PnP 回報）] |
+| Serial | 無固定 | `"USB-DMX512001"`（DLL 亦支援 `002`–`004`） | [已驗證] |
+| Endpoints | 僅 EP0 | 僅 EP0（`bNumEndpoints = 0`） | [已驗證] |
 
-| 欄位 | uDMX 的值 | CYL-6602 實測 |
-| --- | --- | --- |
-| VID | `0x16C0`（V-USB 共用 VID） | [待確認] |
-| PID | `0x05DC`（V-USB 共用 PID，「vendor class」） | [待確認] |
-| Manufacturer 字串 | `www.anyma.ch` | [待確認] |
-| Product 字串 | `uDMX` | [待確認] |
-| Class | vendor specific（無標準 class driver） | [待確認] |
+## 1. 握手驗證（Handshake）`[已驗證（靜態分析）]`
 
-注意：`16C0:05DC` 是 V-USB 給所有 vendor class 裝置共用的 ID（USBasp 也用），**必須再用字串描述區分**。
+在傳送 DMX 資料前，原廠 DLL 會先執行一次 challenge-response control transfer：
 
-### Vendor requests
+| 參數 | 值 |
+| --- | --- |
+| `bmRequestType` | `0xC0`（Vendor、Device、IN） |
+| `bRequest` | `0x11` |
+| `wValue` | `0x3322` |
+| `wIndex` | `(rand_byte << 8) \| 0x44` |
+| `wLength` | `4`（接收 4 bytes） |
+| `timeout` | `5000` ms |
 
-所有命令都是 control transfer，`bmRequestType = 0x40`（vendor、device、host→device）。
+驗證條件（`USB-DMX.dll` `0x4016b8`..`0x4016d5`）：
 
-| bRequest | 名稱 | wValue | wIndex | data stage | 用途 |
-| --- | --- | --- | --- | --- | --- |
-| `0x01` | SetSingleChannel | 值 0–255 | channel index（0 起算） | 無 | 設定單一 channel |
-| `0x02` | SetChannelRange | channel 數量 | 起始 channel index（0 起算） | 每個 channel 一個 byte | 一次設定一段連續 channel |
-| `0xF8` | StartBootloader | — | — | — | **禁止送出**：讓裝置進入 bootloader |
+- 回傳長度必須為 `4`。
+- `(resp[3] ^ rand_byte ^ 0x29) == 0xA3`，等價於 **`resp[3] == (rand_byte ^ 0x8A)`**。
 
-> [!NOTE]
-> 上表已對照 uDMX 原始碼 `common/uDMX_cmds.h`（https://github.com/mirdej/udmx ，2026-12-22 確認）：`SetChannelRange` 的 **wValue = channel 數量**（1 .. 512−wIndex）、**wIndex = 起始 index**（0 .. 511）、wLength ≥ wValue。網路上有二手資料把兩者寫反，以原始碼為準。
-> 這只證明「uDMX 的協定是這樣」，CYL-6602 是否相容仍是 [推測]。
+`rand_byte` 為 1 byte（0–255），後續送 DMX 資料時會用它對 `bRequest` 做 XOR。
+實作時建議避開會讓 `rand_byte ^ 0x02 == 0xF8` 的值（即 `rand_byte = 0xFA`），以防韌體殘留任何 uDMX bootloader 指令。
 
-補充（同樣來自 uDMX 原始碼）：
+## 2. 傳送 DMX 資料（SetChannelRange）`[已驗證（靜態分析）]`
 
-- 韌體 `usbconfig.h`：manufacturer `www.anyma.ch`、product `uDMX`、VID/PID `16C0:05DC`。
-- uDMX 的 bootloader 是以 USBasp 為基礎，進入 bootloader 後裝置會以 `www.fischl.de` / `USBasp` 的身分出現。若實測看到這組字串，代表裝置正處於 bootloader 模式。
+| 參數 | 值 |
+| --- | --- |
+| `bmRequestType` | `0x40`（Vendor、Device、OUT） |
+| `bRequest` | **`rand_byte ^ 0x02`** |
+| `wValue` | `count`（要寫入的連續 channel 數量，1–512） |
+| `wIndex` | `start_index`（起始 channel，0 起算；`USB-DMX.dll` 固定傳 `0`，`MartinUSB.dll` 會傳非 0 起始位置） |
+| `data` | `count` bytes（DMX 值 0–255） |
+| `wLength` | `count` |
+| `timeout` | `50000` ms（原廠 DLL 設定值；正式 driver 應使用較短且合理的 timeout） |
 
-### 預期的 driver 情況
+註：
 
-- 沒有標準 class driver，Windows 需要綁定一個通用 USB driver 才能從使用者程式存取：
-  - 舊做法：libusb-win32（原廠「舊驅動」可能就是這個）[推測]
-  - 現代做法：WinUSB（可用 Zadig 綁定），搭配 libusb-1.0 或 WinUSB API
-- Android：USB Host API 可直接 `controlTransfer()`，不需要 driver。
-- Chrome WebUSB：可用，但 Windows 上同樣需要先綁 WinUSB。
+- `USB-DMX.dll` 只在 512 bytes buffer 有變化時才送出（每 5 ms 檢查一次）；並會修剪尾端的 `0`（若最後一個非零位置 > 500 則送滿 512 bytes）。
+- 我們自己寫 driver 時，除了變動送出之外，也應在實機測試是否需要週期性重送（理論上 AVR 韌體會自行持續刷新 DMX 線路）。
+- `MartinUSB.dll` 中另有一段使用 `wIndex = start_index` 的區段更新，**待實機驗證韌體是否支援任意 `wIndex`**。
+- 原廠兩個 DLL 皆沒有提供「設定單一 channel（`0x01`）」或「選擇 OUT1 / OUT2」的命令。
 
-## 備案：協定不是 uDMX
+## 3. Windows Driver 策略
 
-1. 安裝原廠驅動與軟體（例如 FreeStyler 搭配原廠 driver）。
-2. 用 USBPcap + Wireshark 抓取原廠軟體推動 channel 時的封包。
-3. 存檔到 `captures/`，在 `docs/research/` 分析，反推出 request 格式。
+- 原廠驅動 `origin_data_ref/hardware Driver/Sun-light.inf` 是 **2010 年的 libusb-win32 1.2.2.0**（`libusb0.sys` / `libusb0.dll`），其 `Sun-light.cat` 實際內容僅是純文字佔位字串、**無任何數位簽章**，在現代 Windows 上難以直接安裝。
+- 目標裝置目前未安裝任何 driver（Problem Code `28`）。
+- 建議方案（待使用者同意後執行）：以 Zadig 將 `USB\VID_2008&PID_1066` 綁定為系統內建的 **WinUSB**（`winusb.sys`），即可透過 `libusb-1.0` / `pyusb` / `rusb` / WebUSB 存取，無須安裝過期的 `libusb0.sys`。
 
-## 驗證步驟摘要
+## 4. 待實機驗證項目
 
-1. 裝置管理員 / `pnputil /enum-devices /connected` / USBView 讀 VID、PID、字串、driver。
-2. 若為 `16C0:05DC` + `uDMX` 字串 → 用 libusb 發 `SetSingleChannel(0, 255)`，觀察 address 1 的燈。
-3. 再測 `SetChannelRange` 送 512 bytes，量測每秒可送幾次。
-4. 結果寫入 `usb-descriptors.md` 與本檔，更新可信度標記。
+- [ ] 綁定 WinUSB 後以 `libusb` 讀取 `iManufacturer` / `iProduct` / `iSerialNumber`
+- [ ] 送出 `0xC0 / bRequest=0x11` 握手並確認 `resp[3] == (rand_byte ^ 0x8A)`（測試多組 `rand_byte`，例如 `0x00` 與隨機值）
+- [ ] 送出 `0x40 / bRequest=(rand_byte ^ 0x02)`：整幀 512 bytes 與非 0 `wIndex` 區段寫入
+- [ ] 接燈確認 DMX 訊號反應與 `OUT1` / `OUT2` 關係
+- [ ] 量測單幀 512 bytes 的實際耗時與最大穩定幀率

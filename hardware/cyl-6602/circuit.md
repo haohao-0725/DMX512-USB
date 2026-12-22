@@ -1,6 +1,6 @@
 # CYL-6602 電路分析
 
-依照片推論的電路區塊。**全部都是 [推測]**，除非另外標示。實測確認後逐項更新。
+依照片複查、使用者目視確認與電表量測整理。詳見 [研究紀錄](../../docs/research/2026-12-22-cyl6602-phase0-analysis.md)。**PCB 背面無任何元件。**
 
 ![PCB 全景](photos/04-pcb-overview.jpg)
 
@@ -8,15 +8,15 @@
 
 ```mermaid
 flowchart LR
-  USB["USB Type-B<br/>D+ / D− / 5V / GND"] -->|"68Ω ×2<br/>3.6V 齊納 ×2<br/>1.5kΩ pull-up"| MCU["ATmega8A<br/>12 MHz<br/>V-USB 韌體"]
-  MCU -->|"UART TX<br/>250 kbps"| INV["74HC04D<br/>反相 / 驅動"]
-  INV --> OC1["6N137 #1"]
-  INV --> OC2["6N137 #2"]
-  OC1 --> TX1["SN75176BP #1"]
-  OC2 --> TX2["SN75176BP #2"]
-  TX1 -->|"10Ω / 120Ω / 10Ω"| X1["XLR OUT1"]
-  TX2 -->|"10Ω / 120Ω / 10Ω"| X2["XLR OUT2"]
-  MCU --> LED["紅 / 綠 LED"]
+  USB["USB Type-B<br/>D+ / D− / 5V / GND"] -->|"68Ω ×2<br/>1.5kΩ pull-up on D−"| MCU["ATmega8A<br/>12 MHz<br/>V-USB 韌體"]
+  MCU -.->|"TXD [待確認]"| INV["74HC04D<br/>反相 / 驅動"]
+  INV -.-> OC1["6N137 #1<br/>(共 VCC / GND)"]
+  INV -.-> OC2["6N137 #2<br/>(共 VCC / GND)"]
+  OC1 --> TX1["SN75176BP #1<br/>(DE / /RE 接 VCC)"]
+  OC2 --> TX2["SN75176BP #2<br/>(DE / /RE 接 VCC)"]
+  TX1 -->|"10Ω / 120Ω / 10Ω<br/>白底藍紋排線"| X1["XLR OUT1<br/>(子板 V1.0)"]
+  TX2 -->|"10Ω / 120Ω / 10Ω<br/>白底藍紋排線"| X2["XLR OUT2<br/>(子板 V1.0)"]
+  MCU --> LED["紅 / 綠 LED（直焊主板）"]
   ISP["6-pin ISP 通孔"] -.-> MCU
 ```
 
@@ -24,39 +24,57 @@ flowchart LR
 
 ![MCU 與 USB](photos/03-pcb-mcu-usb.jpg)
 
-- ATmega8A 沒有硬體 USB。68 Ω 串聯電阻 + 兩顆齊納二極體 + 1.5 kΩ pull-up + 12 MHz 石英，是 Objective Development **V-USB** 的標準電路。
-- V-USB 只能實作 **low-speed（1.5 Mbit/s）** USB。low-speed 的 control endpoint 每個封包最多 8 bytes，送一整個 universe（512 bytes）需要拆成多個封包，實際可達幀率需要量測。
-- 這個組合（ATmega8 + 12 MHz + V-USB + RS-485）與開源 **uDMX** 設計幾乎相同，因此推測韌體與 uDMX 相容或衍生自 uDMX。見 [usb-protocol.md](usb-protocol.md)。
+- `[已驗證]` `USB-B Pin 2 (D−)` 接至 `ATmega8A Pin 1 (PD3)`，`1.5 kΩ` 上拉電阻接在 D− 線上（標準 low-speed USB 1.1）。
+- `[已驗證]` `USB-B Pin 3 (D+)` 接至 `ATmega8A Pin 32 (PD2 / INT0)`（V-USB 標準接法，使用 INT0 中斷）。
+- `[已驗證]` USB 實測速度為 Low-Speed（1.5 Mbit/s），`bMaxPacketSize0 = 8`，`bNumEndpoints = 0`（僅 EP0 control transfer）。
+- `[推測]` 兩顆紅底藍環玻璃二極體為 3.6 V 齊納二極體箝位（表面無可見字樣，未通電量測 D+/D− 電壓）。
+- `[已驗證]` 濾波電解電容為 `220 µF / 10V`。
 
 ## MCU 與 DMX 訊號產生
 
-- ATmega8A 只有一組 USART。DMX512 需要 250 kbit/s、8N2，USART 可直接產生；break 通常以暫時改變鮑率或直接控制 TX 腳產生。
-- 只有一組 USART → 兩個輸出極可能是**同一個 universe 的鏡像**。[待確認：在兩個輸出分別接燈或接邏輯分析儀比對]
+- `[已驗證]` 12.000 MHz 石英與兩顆 `18pf` 負載電容位於 ATmega8A 的 Pin 7/8（XTAL1/XTAL2）旁。
+- `[待確認]` `74HC04D` 的訊號輸入是否來自 `ATmega8A Pin 31 (PD1 / TXD)`。
+- `[推測]` ATmega8A 只有一組 USART，因此兩個輸出極可能是**同一個 universe 的鏡像**（待接燈或邏輯分析儀驗證）。
 
-## 隔離
+## 隔離（確認：無實際電氣隔離）
 
 ![光耦與收發器](photos/02-pcb-isolation-transceivers.jpg)
 
-- 兩顆 6N137 分別對應兩個輸出，用途是把 MCU 端與 RS-485 端分開。
-- **疑點**：真正的電氣隔離需要 RS-485 端有獨立電源（例如隔離 DC-DC 模組 B0505S 之類）。照片中沒有看到這類模組，RS-485 端可能仍由 USB 5 V 供電，使光耦只做訊號緩衝、沒有實際隔離效果。
-- 驗證方式：斷電狀態下用電表量 **USB 外殼 / GND** 與 **XLR pin 1** 是否導通。導通 = 沒有隔離。[待確認]
-- 若沒有隔離，現場使用時要注意接地迴路，必要時加 DMX 隔離分配器。
+- `[已驗證]` 雖然板上有兩顆 `EL 6N137` 光耦、原廠文件亦宣稱「光電隔離」，但：
+  1. 主 PCB 正面與背面均無隔離 DC-DC 模組、變壓器或獨立電源，且無切出 PCB 隔離槽。
+  2. 電表量測 **`6N137 Pin 5 (GND)` ↔ `ATmega8A GND` ↔ `SN75176BP Pin 5 (GND)` 導通**。
+  3. 電表量測 **`6N137 Pin 8 (VCC)` ↔ `SN75176BP Pin 8 (VCC)` ↔ `ATmega8A VCC` 導通**。
+- 結論：**此硬體不具電氣隔離**，光耦僅作訊號緩衝。現場使用時應注意接地迴路，必要時外接 DMX 隔離分配器。
+- 備註：使用者另回報 `USB 外殼 ↔ XLR OUT1` 不導通；可能原因為 USB 外殼未直連 USB GND，或因下方 XLR 接腳量測中 `XLR 1` 並非 GND（接 `Pin 7 B`），待複測 `USB-B Pin 4` 對 XLR 1/2/3。
 
 ## RS-485 輸出
 
-- 每個輸出一顆 SN75176BP（半雙工收發器），推測 DE 固定致能、只做發送。
-- 每個輸出周邊有 10 Ω / 120 Ω / 10 Ω：推測 10 Ω 串聯在 A、B 線上做保護，120 Ω 跨接 A–B 做終端。
-  - DMX 規範通常只在線路**末端**終端；發送端也加 120 Ω 會讓負載變成約 60 Ω，SN75176B 仍在規格內（可驅動 54 Ω），但值得記錄。
-- XLR 3-pin 標準接法：pin 1 = common，pin 2 = Data−，pin 3 = Data+。這台的實際對應 [待確認]。
+- `[已驗證]` 兩顆 `SN75176BP` 互為 180° 反向對稱擺放，共用中間兩顆 `10K`（`103`）電阻。
+- `[已驗證]` 兩顆的 `Pin 2 (/RE)`、`Pin 3 (DE)`、`Pin 8 (VCC)` 彼此導通，表示固定致能發送、只做單向輸出（不支援 RDM）。
+- `[已驗證]` 每個輸出串接兩顆 `10 Ω`（`100`），且板上有一顆 `120 Ω`（`121`）終端電阻 `[推測：跨接 A–B]`。
+  - DMX 規範通常只在線路末端終端；發送端也加 120 Ω 會讓負載變約 60 Ω，SN75176B 仍可驅動（規格最低 54 Ω）。
+- `[已驗證]` 兩條排線皆為白底藍色花紋 3 芯線，原本直接插在 `V1.0` XLR 子板上；兩顆 XLR-3 母座正面塑膠模印為右孔 `1`、左孔 `2`、下孔 `3`。
+
+### XLR 接腳量測異常 `[待確認]`
+
+使用者斷電量測（兩邊 SN75176BP 結果一致）：
+
+| SN75176BP 腳位 | 功能 | 量測對應 XLR 孔 | 電阻 | 標準 DMX512 XLR-3 |
+| --- | --- | --- | --- | --- |
+| Pin 6 | A（Data+） | XLR `3` | ~10 Ω | Pin 3 = Data+（相符） |
+| Pin 7 | B（Data−） | XLR `1` | ~10 Ω | Pin 2 = Data−（**不符**） |
+| Pin 5 | GND（Common） | XLR `2` | ~0.4 Ω | Pin 1 = Common（**不符**） |
+
+> [!CAUTION]
+> 量測結果顯示 `Pin 1` 與 `Pin 2` 與標準 DMX512 相反（常見原因是誤把母座正/背面孔位數錯，或這批子板/排線確實非標準）。**接標準燈具前，請對照母座塑膠上的模印數字 `1` / `2` / `3` 複測一次**。
 
 ## ISP 燒錄點
 
-- MCU 旁有一排 6 個未焊接的通孔，與 AVR ISP 的 6 支腳（MISO、VCC、SCK、MOSI、RESET、GND）數量相符。
-- 意義：未來可以用 USBasp 之類的燒錄器**讀出或替換**韌體（見 [firmware/](../../firmware/README.md)）。
-- 風險：原廠韌體可能有 lock bits，讀不出來；一旦燒入自製韌體，原廠韌體就無法復原。
-- 接腳順序 [待確認]：用電表對照 ATmega8A TQFP-32 腳位（MOSI=PB3 腳 15、MISO=PB4 腳 16、SCK=PB5 腳 17、RESET=PC6 腳 29）。
+- `[推測]` MCU 旁（Pin 9–16 側）一排 6 個未焊接通孔，與 AVR ISP 6 腳數量相符。
+- 接腳順序 `[待確認]`（尚未量測；參考 `MOSI=15`、`MISO=16`、`SCK=17`、`RESET=29`）。
 
 ## 指示燈
 
-- 面板上有紅、綠 LED，經 200 Ω 電阻（絲印寫 1K）驅動。
-- 推測紅 = 電源 / USB 連線，綠 = DMX 資料活動。[待確認]
+- `[已驗證]` 紅、綠兩顆 LED 直接焊在主 PCB 邊緣，各經一顆 `1K`（`102`）電阻（先前誤讀成 `201`，已更正）。
+- `[已驗證]` 剛插上 USB 時，**綠燈亮**。
+- `[待確認]` 紅燈在什麼狀況下亮起或閃爍。

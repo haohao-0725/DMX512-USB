@@ -10,3 +10,7 @@
 - 建立 repo 架構：agent 指引、git hooks、文件規範、spec / ADR 模板
 - 整理 CYL-6602 硬體資料（照片、零件表、電路分析、USB 協定假設）
 - 引入 unslop skill 作為 UI 設計審查依據
+- 實測 CYL-6602 硬體與 USB descriptor（`VID_2008:PID_1066`、Low-Speed、0 endpoint、Serial `USB-DMX512001`）
+- 確認硬體細節（無實際電氣隔離、DE/RE 常駐發送、V-USB 接腳、修正 `102` 電阻與 LED 直焊誤判）
+- 靜態反組譯 `USB-DMX.dll` / `MartinUSB.dll`，解出 `0x11` 握手與 `rand_byte ^ 0x02` DMX 傳送協定
+- 將本機原廠光碟 `origin_data_ref/` 加入 `.gitignore` 並建立索引

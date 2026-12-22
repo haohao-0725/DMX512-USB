@@ -17,12 +17,13 @@ flowchart LR
 
 目標：確定怎麼跟這台硬體說話。詳見 [SPEC-0001](specs/SPEC-0001-device-identification.md)。
 
-- [ ] 讀取 USB descriptor（VID / PID / manufacturer / product / class / endpoints）並記錄
-- [ ] 確認 Windows 目前對它綁定的 driver（原廠、libusb-win32、WinUSB、HID 或無）
-- [ ] 若有原廠驅動 / 軟體，歸檔到 `hardware/cyl-6602/vendor/` 並記錄版本
-- [ ] 驗證是否與 uDMX 協定相容（見 [usb-protocol.md](../hardware/cyl-6602/usb-protocol.md)）
+- [x] 讀取 USB descriptor（VID / PID / manufacturer / product / class / endpoints）並記錄（[usb-descriptors.md](../hardware/cyl-6602/usb-descriptors.md)，`iManufacturer` 待 WinUSB 複驗）
+- [x] 確認 Windows 目前對它綁定的 driver（無 driver / Problem Code 28；原廠為 libusb-win32 1.2.2.0）
+- [x] 若有原廠驅動 / 軟體，歸檔記錄版本（本機 `origin_data_ref/` 已 gitignore，索引見 [vendor/README.md](../hardware/cyl-6602/vendor/README.md)）
+- [ ] 綁定 WinUSB 並實機驗證客製 uDMX 衍生協定（`0x11` 握手 + `rand_byte ^ 0x02`，見 [usb-protocol.md](../hardware/cyl-6602/usb-protocol.md)）
 - [ ] 確認 DMX OUT1 / OUT2 是同一個 universe 的鏡像，還是兩個獨立 universe
-- [ ] 確認 USB 端與 DMX 端是否真的電氣隔離
+- [x] 確認 USB 端與 DMX 端是否真的電氣隔離（**無隔離**：背面無隔離電源，VCC/GND 導通）
+- [ ] 複測 XLR 1 / 2 / 3 接腳對應（目前量測為非標準排列）
 - [ ] （選做）用邏輯分析儀量測 break / MAB / 幀率
 - [ ] 決定技術棧：讓 [ADR-0003](adr/0003-tech-stack.md) 進入 Accepted
 

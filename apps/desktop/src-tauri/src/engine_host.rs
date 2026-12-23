@@ -542,6 +542,10 @@ impl EngineHost {
                         eng.set_timeline_duration(duration_ms);
                     }
                     EngineCommand::SetTimeSource { source } => eng.set_time_source(source),
+                    EngineCommand::SetTimelineAudio {
+                        audio_file_name,
+                        waveform_peaks,
+                    } => eng.set_timeline_audio(audio_file_name, waveform_peaks),
                     EngineCommand::ApplyStagePreset { preset } => eng.apply_stage_preset(&preset),
                     EngineCommand::UpsertStageSupport { support } => {
                         eng.upsert_stage_support(support);

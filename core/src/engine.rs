@@ -202,9 +202,31 @@ impl EngineState {
         self.show.cues = file.cues;
         self.show.timeline_duration_ms = file.duration_ms;
         self.show.timecode_fps = file.timecode_fps;
+        self.show.audio_file_name = file.audio_file_name;
+        self.show.waveform_peaks = file.waveform_peaks;
         self.show.sort_cues();
         self.recompute_frame();
         Ok(())
+    }
+
+    pub fn set_timeline_audio(
+        &mut self,
+        audio_file_name: Option<String>,
+        waveform_peaks: Vec<f32>,
+    ) {
+        // Clamp and cap embedded peaks so timeline JSON remains compact and fast to broadcast.
+        self.show.audio_file_name = audio_file_name;
+        self.show.waveform_peaks = waveform_peaks
+            .into_iter()
+            .take(600)
+            .map(|v| {
+                if v.is_finite() {
+                    (v.clamp(0.0, 1.0) * 1000.0).round() / 1000.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
     }
 
     // ---- Stage Layout Mutations ----

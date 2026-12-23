@@ -98,6 +98,10 @@ pub enum EngineCommand {
     SetTimeSource {
         source: TimeSource,
     },
+    SetTimelineAudio {
+        audio_file_name: Option<String>,
+        waveform_peaks: Vec<f32>,
+    },
     ApplyStagePreset {
         preset: String,
     },

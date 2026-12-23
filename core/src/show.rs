@@ -123,6 +123,10 @@ pub struct ShowFile {
     pub timecode_fps: TimecodeFps,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<StageLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_file_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waveform_peaks: Vec<f32>,
 }
 
 impl ShowFile {
@@ -268,6 +272,8 @@ impl ShowFile {
             timeline_duration_ms: default_timeline_duration_ms(),
             timecode_fps: TimecodeFps::default(),
             stage: Some(StageLayout::club_tripod_4_preset(&[])),
+            audio_file_name: None,
+            waveform_peaks: Vec::new(),
         }
     }
 
@@ -892,6 +898,8 @@ impl ShowFile {
             timeline_duration_ms: 45_000,
             timecode_fps: TimecodeFps::Fps30,
             stage,
+            audio_file_name: None,
+            waveform_peaks: Vec::new(),
         };
         show.validate().expect("default club show must be valid");
         show

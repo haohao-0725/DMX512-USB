@@ -199,6 +199,8 @@ export interface ShowFile {
   timelineDurationMs: number;
   timecodeFps: TimecodeFps;
   stage?: StageLayout;
+  audioFileName?: string;
+  waveformPeaks?: number[];
 }
 
 export interface ProjectFileEntry {
@@ -307,6 +309,7 @@ export type EngineCommand =
   | { type: 'setTimecodeFps'; fps: TimecodeFps }
   | { type: 'setTimelineDuration'; duration_ms: number }
   | { type: 'setTimeSource'; source: TimeSource }
+  | { type: 'setTimelineAudio'; audio_file_name?: string | null; waveform_peaks: number[] }
   | { type: 'applyStagePreset'; preset: string }
   | { type: 'upsertStageSupport'; support: StageSupport }
   | { type: 'deleteStageSupport'; support_id: string }

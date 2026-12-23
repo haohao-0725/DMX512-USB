@@ -64,6 +64,8 @@ impl PatchFile {
             timeline_duration_ms: 60_000,
             timecode_fps: TimecodeFps::Fps30,
             stage: None,
+            audio_file_name: None,
+            waveform_peaks: Vec::new(),
         };
         temp.validate()
     }
@@ -87,6 +89,9 @@ pub struct TimelineFile {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_file_name: Option<String>,
+    /// Normalized peak amplitudes (`0.0..=1.0`) embedded directly in the timeline file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waveform_peaks: Vec<f32>,
     pub duration_ms: u64,
     pub timecode_fps: TimecodeFps,
     pub cues: Vec<Cue>,
@@ -98,7 +103,8 @@ impl TimelineFile {
             schema_version: SHOW_SCHEMA_VERSION,
             kind: TIMELINE_FILE_KIND.to_string(),
             name: name.unwrap_or_else(|| show.name.clone()),
-            audio_file_name,
+            audio_file_name: audio_file_name.or_else(|| show.audio_file_name.clone()),
+            waveform_peaks: show.waveform_peaks.clone(),
             duration_ms: show.timeline_duration_ms,
             timecode_fps: show.timecode_fps,
             cues: show.cues.clone(),
@@ -143,6 +149,9 @@ mod tests {
         let patch_json = patch_file.to_json_pretty().unwrap();
         assert_eq!(PatchFile::from_json(&patch_json).unwrap(), patch_file);
 
+        let mut show = ShowFile::default_club_show();
+        show.audio_file_name = Some("intro.mp3".to_string());
+        show.waveform_peaks = vec![0.1, 0.5, 0.95, 0.3];
         let tl_file = TimelineFile::from_show(&show, Some("開場曲".to_string()), None);
         let tl_json = tl_file.to_json_pretty().unwrap();
         assert_eq!(TimelineFile::from_json(&tl_json).unwrap(), tl_file);

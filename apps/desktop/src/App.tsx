@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createConsoleConnection, type ConsoleConnection } from './client';
 import { TopBar, type DesktopTab } from './components/TopBar';
-import type { ConsoleSnapshot, DisplayUnit, EngineCommand } from './types';
+import type { ConsoleSnapshot, DisplayUnit, EngineCommand, ProjectFileEntry } from './types';
 import { ChannelsView } from './views/ChannelsView';
 import { FixturesPatchView } from './views/FixturesPatchView';
 import { LiveView } from './views/LiveView';
@@ -9,6 +9,8 @@ import { RemoteView } from './views/RemoteView';
 import { ShowRemoteView } from './views/ShowRemoteView';
 import { StageEditorView } from './views/StageEditorView';
 import { TimelineView } from './views/TimelineView';
+
+const FOLDER_STORAGE_KEY = 'dmx512usb-project-folder';
 
 function detectInitialRemoteMode(): boolean {
   const path = window.location.pathname;
@@ -23,6 +25,14 @@ export default function App() {
   const [unit, setUnit] = useState<DisplayUnit>('dmx');
   const [wsConnected, setWsConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<ConsoleSnapshot | null>(null);
+  const [folderPath, setFolderPath] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(FOLDER_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [folderFiles, setFolderFiles] = useState<ProjectFileEntry[]>([]);
   const connRef = useRef<ConsoleConnection | null>(null);
 
   const isRemote = isRemoteRoute || previewRemote;
@@ -33,6 +43,21 @@ export default function App() {
       onConnectionChange: setWsConnected,
     });
     connRef.current = conn;
+
+    // Auto-load remembered project folder listing once on desktop launch.
+    if (!isRemoteRoute) {
+      try {
+        const savedDir = localStorage.getItem(FOLDER_STORAGE_KEY);
+        if (savedDir) {
+          void conn.listFolder(savedDir).then((res) => {
+            if (res.ok && res.files) setFolderFiles(res.files);
+          });
+        }
+      } catch {
+        // Ignore storage restriction.
+      }
+    }
+
     return () => {
       conn.close();
       connRef.current = null;
@@ -46,6 +71,31 @@ export default function App() {
   const sendChecked = async (cmd: EngineCommand) => {
     if (!connRef.current) return { ok: false, error: '尚未連線到引擎' };
     return connRef.current.sendCommandChecked(cmd);
+  };
+
+  const handlePickFolder = async () => {
+    if (!connRef.current) return;
+    const res = await connRef.current.pickAndListFolder();
+    if (res.ok && res.dirPath) {
+      setFolderPath(res.dirPath);
+      setFolderFiles(res.files ?? []);
+      try {
+        localStorage.setItem(FOLDER_STORAGE_KEY, res.dirPath);
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  };
+
+  const handleRefreshFolder = async () => {
+    if (!connRef.current || !folderPath) return;
+    const res = await connRef.current.listFolder(folderPath);
+    if (res.ok && res.files) setFolderFiles(res.files);
+  };
+
+  const handleOpenFolderFile = async (entry: ProjectFileEntry) => {
+    if (!connRef.current) return;
+    await connRef.current.loadProjectFileByPath(entry.path);
   };
 
   return (
@@ -86,6 +136,11 @@ export default function App() {
             snapshot={snapshot}
             connection={connRef.current}
             onCommand={sendCommand}
+            folderPath={folderPath}
+            folderFiles={folderFiles}
+            onPickFolder={() => void handlePickFolder()}
+            onRefreshFolder={() => void handleRefreshFolder()}
+            onOpenFolderFile={(entry) => void handleOpenFolderFile(entry)}
           />
         ) : activeTab === 'stage' && connRef.current ? (
           <StageEditorView
@@ -103,6 +158,11 @@ export default function App() {
             connection={connRef.current}
             onCommand={sendCommand}
             onOpenRemotePreview={() => setPreviewRemote(true)}
+            folderPath={folderPath}
+            folderFiles={folderFiles}
+            onPickFolder={() => void handlePickFolder()}
+            onRefreshFolder={() => void handleRefreshFolder()}
+            onOpenFolderFile={(entry) => void handleOpenFolderFile(entry)}
           />
         ) : null}
       </main>

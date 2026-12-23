@@ -4,7 +4,6 @@ import {
   Copy,
   FilePlus2,
   FolderOpen,
-  FolderSearch,
   RefreshCw,
   RotateCcw,
   Save,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { ConsoleConnection, SplitFileKind } from '../client';
 import { isTauriRuntime } from '../client';
+import { FolderPanel } from '../components/FolderPanel';
 import { HoldButton } from '../components/HoldButton';
 import type { ConsoleSnapshot, EngineCommand, ProjectFileEntry } from '../types';
 
@@ -21,36 +21,34 @@ interface ShowRemoteViewProps {
   connection: ConsoleConnection;
   onCommand: (cmd: EngineCommand) => void;
   onOpenRemotePreview: () => void;
+  folderPath: string | null;
+  folderFiles: ProjectFileEntry[];
+  onPickFolder: () => void;
+  onRefreshFolder: () => void;
+  onOpenFolderFile: (entry: ProjectFileEntry) => void;
 }
-
-const FILE_KIND_LABELS: Record<ProjectFileEntry['kind'], string> = {
-  patch: 'Patch',
-  stage: '3D 舞台',
-  timeline: '燈表歌曲',
-  show: '完整場次',
-};
 
 export function ShowRemoteView({
   snapshot,
   connection,
   onCommand,
   onOpenRemotePreview,
+  folderPath,
+  folderFiles,
+  onPickFolder,
+  onRefreshFolder,
+  onOpenFolderFile,
 }: ShowRemoteViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-  const [folderPath, setFolderPath] = useState<string | null>(null);
-  const [folderFiles, setFolderFiles] = useState<ProjectFileEntry[]>([]);
 
   const handleSave = async (kind: SplitFileKind, defaultName: string) => {
     setNotice(null);
     const res = await connection.saveSplitWithDialog(kind, defaultName);
     if (res.ok) {
       setNotice({ kind: 'ok', text: `已儲存：${res.path ?? defaultName}` });
-      if (folderPath) {
-        const refreshed = await connection.listFolder(folderPath);
-        if (refreshed.ok && refreshed.files) setFolderFiles(refreshed.files);
-      }
+      if (folderPath) onRefreshFolder();
     } else if (res.error) {
       setNotice({ kind: 'err', text: res.error });
     }
@@ -75,24 +73,6 @@ export function ShowRemoteView({
     if (res.ok) setNotice({ kind: 'ok', text: `已載入：${file.name}` });
     else setNotice({ kind: 'err', text: res.error ?? '載入失敗。' });
     e.target.value = '';
-  };
-
-  const handlePickFolder = async () => {
-    setNotice(null);
-    const res = await connection.pickAndListFolder();
-    if (res.ok && res.dirPath) {
-      setFolderPath(res.dirPath);
-      setFolderFiles(res.files ?? []);
-    } else if (res.error) {
-      setNotice({ kind: 'err', text: res.error });
-    }
-  };
-
-  const handleRefreshFolder = async () => {
-    if (!folderPath) return;
-    const res = await connection.listFolder(folderPath);
-    if (res.ok) setFolderFiles(res.files ?? []);
-    else if (res.error) setNotice({ kind: 'err', text: res.error });
   };
 
   const handleCopy = async (url: string) => {
@@ -219,71 +199,14 @@ export function ShowRemoteView({
           </div>
         </section>
 
-        {/* Performance Folder Quick-Switch List (10+ songs) */}
-        <section className="surface-card p-5 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-[#ededed]">演出資料夾清單（快速切換多首歌）</h2>
-              <p className="text-xs text-[#85858b] mt-0.5">
-                選擇存放 Patch、3D 舞台與多首燈表檔案的資料夾，點選即可直接切換。
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handlePickFolder}
-                className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <FolderSearch size={14} strokeWidth={1.5} />
-                選擇資料夾
-              </button>
-              {folderPath ? (
-                <button
-                  type="button"
-                  onClick={handleRefreshFolder}
-                  className="h-9 w-9 inline-flex items-center justify-center rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
-                  title="重新整理清單"
-                >
-                  <RefreshCw size={14} strokeWidth={1.5} />
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {folderPath ? (
-            <div className="font-mono-num text-[11px] text-[#85858b] truncate bg-[#141415] border border-[rgba(237,237,237,0.06)] rounded px-2.5 py-1.5">
-              {folderPath}
-            </div>
-          ) : null}
-
-          <div className="flex flex-col gap-1.5 max-h-[240px] overflow-y-auto pr-1">
-            {folderFiles.length === 0 ? (
-              <div className="rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.06)] p-6 text-center text-xs text-[#85858b]">
-                {folderPath
-                  ? '此資料夾目前沒有 .dmxpatch.json / .dmxstage.json / .dmxtimeline.json / .json 檔案。'
-                  : '尚未選擇演出資料夾。'}
-              </div>
-            ) : (
-              folderFiles.map((entry) => (
-                <button
-                  key={entry.path}
-                  type="button"
-                  onClick={async () => {
-                    const res = await connection.loadProjectFileByPath(entry.path);
-                    if (res.ok) setNotice({ kind: 'ok', text: `已載入 ${entry.name}` });
-                    else setNotice({ kind: 'err', text: res.error ?? '載入失敗。' });
-                  }}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] hover:border-[rgba(217,146,46,0.5)] px-3 py-2 text-left cursor-pointer transition-colors"
-                >
-                  <span className="text-xs text-[#ededed] truncate">{entry.name}</span>
-                  <span className="font-mono-num text-[11px] text-[#a1a1a6] bg-[#232325] px-2 py-0.5 rounded shrink-0">
-                    {FILE_KIND_LABELS[entry.kind]}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-        </section>
+        {/* Performance Folder Quick-Switch List (shared component) */}
+        <FolderPanel
+          folderPath={folderPath}
+          files={folderFiles}
+          onPickFolder={onPickFolder}
+          onRefreshFolder={onRefreshFolder}
+          onOpenFile={onOpenFolderFile}
+        />
       </div>
 
       {/* LAN Remote + Output Device */}

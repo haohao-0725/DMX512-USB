@@ -19,6 +19,48 @@ pub enum CoreError {
 
     #[error("channel range starting at address {start} with length {len} exceeds 512")]
     RangeOutOfBounds { start: u16, len: usize },
+
+    #[error("invalid fixture definition: {0}")]
+    InvalidFixture(String),
+
+    #[error("invalid show file: {0}")]
+    InvalidShow(String),
+
+    #[error("fixture definition not found: {0}")]
+    FixtureDefNotFound(String),
+
+    #[error("fixture mode '{mode}' not found in '{fixture_id}'")]
+    FixtureModeNotFound { fixture_id: String, mode: String },
+
+    #[error("patched fixture not found: {0}")]
+    PatchedFixtureNotFound(String),
+
+    #[error("duplicate ID: {0}")]
+    DuplicateId(String),
+
+    #[error("patch conflict on U{universe}: '{fixture_id}' overlaps '{existing_id}' at addresses {start}..={end}")]
+    PatchConflict {
+        fixture_id: String,
+        existing_id: String,
+        universe: u16,
+        start: u16,
+        end: u16,
+    },
+
+    #[error("scene not found: {0}")]
+    SceneNotFound(String),
+
+    #[error("chase not found: {0}")]
+    ChaseNotFound(String),
+
+    #[error("group not found: {0}")]
+    GroupNotFound(String),
+
+    #[error("fixture definition '{0}' is still used by patched fixtures")]
+    FixtureInUse(String),
+
+    #[error("JSON serialization error: {0}")]
+    Json(String),
 }
 
 /// User-facing 1-based DMX address (`1..=512`).

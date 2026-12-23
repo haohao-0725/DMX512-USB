@@ -6,10 +6,22 @@
 
 pub mod address;
 pub mod clock;
+pub mod engine;
+pub mod fixture;
 pub mod merger;
+pub mod show;
 pub mod universe;
 
 pub use address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 pub use clock::{Clock, FakeClock};
+pub use engine::{EngineSnapshot, EngineState};
+pub use fixture::{
+    builtin_fixtures, CapabilityRange, ChannelDef, ChannelRole, EmitterType, FixtureCategory,
+    FixtureDefinition, FixtureMode, FIXTURE_SCHEMA_VERSION,
+};
 pub use merger::{Fade, MergeLayer, MergeMode, Merger};
+pub use show::{
+    Chase, FixtureGroup, PatchedFixture, RawChannelValue, Scene, SceneValue, ShowFile,
+    SHOW_SCHEMA_VERSION,
+};
 pub use universe::Universe;

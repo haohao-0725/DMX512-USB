@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
+### Fixed
+
+- 改善 macOS CYL-6602 相容性：實測 macOS IOKit 對 `bDeviceClass = 0xFF` 的 `USBDMX512` 未自動建立 `IOUSBHostInterface@0`，改為主動呼叫 `set_configuration(1)`、跳過掃描階段的非 Windows `claim_interface`，並在 `claim_interface(0)` 失敗時自動改用 `nusb::Device` EP0 控制傳輸
+- 不再隱藏硬體連線錯誤：於「場次與連線」的「DMX 輸出裝置」區塊明確顯示 USB 掃描 / 開啟 / 握手（含 `set_configuration` / `claim_interface`）錯誤訊息與未枚舉提示
+- 音訊波形改用 420 筆 RMS 能量曲線（搭配 `pow(x, 1.35)` 對比整形）取代扁平 Peak，同步更新範例燈表 `pay-money-to-my-pain-home.dmxtimeline.json`
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

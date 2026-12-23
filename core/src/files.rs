@@ -165,7 +165,7 @@ mod tests {
         let show = ShowFile::default_club_show();
         let json = include_str!("../../docs/examples/pay-money-to-my-pain-home.dmxtimeline.json");
         let tl = TimelineFile::from_json(json).expect("example timeline JSON should be valid");
-        assert_eq!(tl.waveform_peaks.len(), 280);
+        assert_eq!(tl.waveform_peaks.len(), 420);
         assert!(tl.cues.len() >= 20);
         for cue in &tl.cues {
             assert!(

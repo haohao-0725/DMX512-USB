@@ -221,22 +221,25 @@ export default function App() {
       const ctx = new AudioContext();
       const decoded = await ctx.decodeAudioData(arrayBuf);
       const raw = decoded.getChannelData(0);
-      const buckets = 280;
+      const buckets = 420;
       const step = Math.max(1, Math.floor(raw.length / buckets));
-      const rawPeaks: number[] = [];
-      let maxPeak = 0.001;
+      const rmsBuckets: number[] = [];
+      let maxRms = 0.0001;
       for (let i = 0; i < buckets; i++) {
-        let peak = 0;
+        let sumSq = 0;
         const start = i * step;
         const end = Math.min(raw.length, start + step);
+        const count = Math.max(1, end - start);
         for (let j = start; j < end; j++) {
-          const abs = Math.abs(raw[j]);
-          if (abs > peak) peak = abs;
+          const sample = raw[j];
+          sumSq += sample * sample;
         }
-        if (peak > maxPeak) maxPeak = peak;
-        rawPeaks.push(peak);
+        const rms = Math.sqrt(sumSq / count);
+        if (rms > maxRms) maxRms = rms;
+        rmsBuckets.push(rms);
       }
-      const normalized = rawPeaks.map((p) => Number((p / maxPeak).toFixed(3)));
+      // Gentle gamma shaping keeps dynamic contrast legible even on loudness-war rock mixes.
+      const normalized = rmsBuckets.map((v) => Number(Math.pow(v / maxRms, 1.35).toFixed(3)));
       sendCommand({
         type: 'setTimelineAudio',
         audio_file_name: file.name,

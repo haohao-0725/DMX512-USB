@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "clap",
  "dmx-core",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "dmx-core",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-driver-api"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "thiserror 2.0.23",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-driver-cyl-6602"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dmx-driver-api",
  "nusb",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "dmx-driver-simulator"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dmx-driver-api",
 ]

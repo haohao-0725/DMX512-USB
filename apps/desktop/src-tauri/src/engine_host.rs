@@ -27,6 +27,7 @@ struct OutputRuntimeState {
     available_devices: Vec<DeviceInfo>,
     device_status: OutputStatus,
     target_fps: f32,
+    last_hardware_error: Option<String>,
 }
 
 pub struct EngineHost {
@@ -43,16 +44,20 @@ pub struct EngineHost {
     start_instant: Instant,
 }
 
-fn scan_all_devices() -> Vec<DeviceInfo> {
+fn scan_all_devices() -> (Vec<DeviceInfo>, Option<String>) {
     let mut devices = Vec::new();
+    let mut scan_error = None;
     match Cyl6602Provider.scan() {
         Ok(cyl) => devices.extend(cyl),
-        Err(err) => warn!(error = %err, "failed to scan CYL-6602 devices"),
+        Err(err) => {
+            warn!(error = %err, "failed to scan CYL-6602 devices");
+            scan_error = Some(format!("USB 掃描失敗：{err}"));
+        }
     }
     if let Ok(sim) = SimulatorProvider.scan() {
         devices.extend(sim);
     }
-    devices
+    (devices, scan_error)
 }
 
 fn open_device_by_info(info: &DeviceInfo) -> Result<Box<dyn DmxOutput>, String> {
@@ -65,18 +70,34 @@ fn open_device_by_info(info: &DeviceInfo) -> Result<Box<dyn DmxOutput>, String> 
     Ok(out)
 }
 
-fn pick_initial_output(devices: &[DeviceInfo]) -> (Option<DeviceInfo>, Box<dyn DmxOutput>) {
+fn pick_initial_output(
+    devices: &[DeviceInfo],
+    scan_error: Option<String>,
+) -> (Option<DeviceInfo>, Box<dyn DmxOutput>, Option<String>) {
     if let Some(cyl) = devices.iter().find(|d| d.kind == "cyl-6602") {
-        if let Ok(out) = open_device_by_info(cyl) {
-            info!(device = %cyl.id, "auto-connected CYL-6602");
-            return (Some(cyl.clone()), out);
+        match open_device_by_info(cyl) {
+            Ok(out) => {
+                info!(device = %cyl.id, "auto-connected CYL-6602");
+                return (Some(cyl.clone()), out, None);
+            }
+            Err(err) => {
+                warn!(device = %cyl.id, error = %err, "detected CYL-6602 but failed to open");
+                let sim_info = SimulatorProvider::device_info();
+                let mut sim = SimulatorOutput::new(sim_info.id.clone(), sim_info.name.clone());
+                let _ = sim.open();
+                return (
+                    Some(sim_info),
+                    Box::new(sim),
+                    Some(format!("偵測到 CYL-6602（{}）但無法開啟：{err}", cyl.id)),
+                );
+            }
         }
     }
     let sim_info = SimulatorProvider::device_info();
     let mut sim = SimulatorOutput::new(sim_info.id.clone(), sim_info.name.clone());
     let _ = sim.open();
     info!("no CYL-6602 attached; running in Simulator mode");
-    (Some(sim_info), Box::new(sim))
+    (Some(sim_info), Box::new(sim), scan_error)
 }
 
 impl EngineHost {
@@ -92,16 +113,17 @@ impl EngineHost {
     fn start_inner(server_port: u16, initial_lan_urls: Vec<String>, probe_hardware: bool) -> Self {
         let start_instant = Instant::now();
         let engine = Arc::new(Mutex::new(EngineState::with_default_club_show()));
-        let devices = if probe_hardware {
+        let (devices, initial_scan_error) = if probe_hardware {
             scan_all_devices()
         } else {
-            SimulatorProvider.scan().unwrap_or_default()
+            (SimulatorProvider.scan().unwrap_or_default(), None)
         };
         let output_state = Arc::new(Mutex::new(OutputRuntimeState {
             active_device: None,
             available_devices: devices.clone(),
             device_status: OutputStatus::default(),
             target_fps: DEFAULT_FPS,
+            last_hardware_error: initial_scan_error.clone(),
         }));
         let (control_tx, control_rx) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -120,13 +142,13 @@ impl EngineHost {
             .name("dmx-output-loop".to_string())
             .spawn(move || {
                 let initial_devices = devices;
-                let (mut active_info, mut output) = if probe_hardware {
-                    pick_initial_output(&initial_devices)
+                let (mut active_info, mut output, mut last_hw_err) = if probe_hardware {
+                    pick_initial_output(&initial_devices, initial_scan_error)
                 } else {
                     let sim_info = SimulatorProvider::device_info();
                     let mut sim = SimulatorOutput::new(sim_info.id.clone(), sim_info.name.clone());
                     let _ = sim.open();
-                    (Some(sim_info), Box::new(sim) as Box<dyn DmxOutput>)
+                    (Some(sim_info), Box::new(sim) as Box<dyn DmxOutput>, None)
                 };
                 let mut available = initial_devices;
                 let period = Duration::from_secs_f32(1.0 / DEFAULT_FPS);
@@ -143,6 +165,7 @@ impl EngineHost {
                     st.active_device = active_info.clone();
                     st.available_devices = available.clone();
                     st.device_status = output.status();
+                    st.last_hardware_error = last_hw_err.clone();
                 }
 
                 while !shutdown_ref.load(Ordering::Relaxed) {
@@ -155,11 +178,17 @@ impl EngineHost {
                                 shutdown_ref.store(true, Ordering::Relaxed);
                             }
                             OutputControl::Rescan => {
-                                available = scan_all_devices();
+                                let (devs, err) = scan_all_devices();
+                                available = devs;
+                                if err.is_some() {
+                                    last_hw_err = err;
+                                }
                                 status_changed = true;
                             }
                             OutputControl::SwitchDevice(target_id) => {
-                                available = scan_all_devices();
+                                let (devs, scan_err) = scan_all_devices();
+                                available = devs;
+                                last_hw_err = scan_err;
                                 let desired = if target_id == "auto" {
                                     available
                                         .iter()
@@ -175,9 +204,12 @@ impl EngineHost {
                                         Ok(next) => {
                                             output = next;
                                             active_info = Some(info);
+                                            last_hw_err = None;
                                         }
                                         Err(err) => {
                                             warn!(error = %err, "failed to switch device");
+                                            last_hw_err =
+                                                Some(format!("切換至 {} 失敗：{err}", info.id));
                                             let sim_info = SimulatorProvider::device_info();
                                             let mut sim = SimulatorOutput::new(
                                                 sim_info.id.clone(),
@@ -235,6 +267,7 @@ impl EngineHost {
                         st.active_device = active_info.clone();
                         st.available_devices = available.clone();
                         st.device_status = dev_status;
+                        st.last_hardware_error = last_hw_err.clone();
                     }
 
                     let frame_changed = frame != last_frame;
@@ -265,7 +298,7 @@ impl EngineHost {
                             server_port,
                             lan_urls: urls,
                             remote_client_count: remote_ref.load(Ordering::Relaxed),
-                            last_command_error: None,
+                            last_command_error: st.last_hardware_error.clone(),
                         };
                         if let Ok(json) =
                             serde_json::to_string(&ServerMessage::State { snapshot: snap })
@@ -343,7 +376,7 @@ impl EngineHost {
             server_port: self.server_port,
             lan_urls: urls,
             remote_client_count: self.remote_clients.load(Ordering::Relaxed),
-            last_command_error,
+            last_command_error: last_command_error.or(st.last_hardware_error),
         }
     }
 

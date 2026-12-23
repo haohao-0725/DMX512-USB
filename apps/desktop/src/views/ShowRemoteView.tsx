@@ -297,6 +297,16 @@ export function ShowRemoteView({
           </div>
 
           <div className="flex flex-col gap-2">
+            {snapshot.lastCommandError ? (
+              <div className="rounded-lg bg-[rgba(229,72,77,0.16)] border border-[rgba(229,72,77,0.45)] px-3 py-2 text-xs text-[#ededed] break-all">
+                硬體診斷：{snapshot.lastCommandError}
+              </div>
+            ) : null}
+            {!snapshot.availableDevices.some((d) => d.kind === 'cyl-6602') ? (
+              <div className="rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] px-3 py-2 text-xs text-[#85858b]">
+                尚未枚舉到 CYL-6602（VID 2008 / PID 1066）。請確認 USB 線連接，Windows 需先綁定 WinUSB；macOS 可直接按上方「重新掃描」。
+              </div>
+            ) : null}
             {snapshot.availableDevices.map((dev) => {
               const active = snapshot.activeDevice?.id === dev.id;
               return (

@@ -5,7 +5,7 @@
 | 工具 | 用途 | 狀態 |
 | --- | --- | --- |
 | [usb-probe/](usb-probe/README.md) | 讀取 WinUSB descriptor、驗證 `0x11` 握手、送出 DMX 測試幀與量測幀率 | Phase 0 已實測 |
-| `dmx-monitor/` | 顯示正在送出的 universe 內容 | 未規劃 |
+| [dmx-capture/](dmx-capture/README.md) | 搭配 nanoDLA（`sigrok-cli`）擷取、解碼 DMX512 波形與閉環驗證 CYL-6602 輸出 | Phase 0 已建立 |
 
 ## 規則
 

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "generic-par-rgbw-8ch",
+  "manufacturer": "Generic",
+  "model": "RGBW 彩光燈 8ch",
+  "category": "par",
+  "emitterType": "discrete-rgbw",
+  "notes": "社團分區固定色燈珠彩光燈（非全彩混色燈珠；變色巨集很少使用）",
+  "modes": [
+    {
+      "name": "8CH",
+      "channels": [
+        { "index": 1, "name": "亮度", "role": "dimmer", "default": 0, "htp": true },
+        { "index": 2, "name": "紅", "role": "red", "default": 0, "htp": true },
+        { "index": 3, "name": "綠", "role": "green", "default": 0, "htp": true },
+        { "index": 4, "name": "藍", "role": "blue", "default": 0, "htp": true },
+        { "index": 5, "name": "白", "role": "white", "default": 0, "htp": true },
+        {
+          "index": 6,
+          "name": "閃爍",
+          "role": "strobe",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 7, "label": "常亮" },
+            { "min": 8, "max": 255, "label": "頻閃（慢 → 快）" }
+          ]
+        },
+        { "index": 7, "name": "自動變色速度", "role": "speed", "default": 0 },
+        {
+          "index": 8,
+          "name": "變色巨集",
+          "role": "color_macro",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 15, "label": "關閉（手動 RGBW）" },
+            { "min": 16, "max": 255, "label": "預設色組 / 跳變（依燈具說明）" }
+          ]
+        }
+      ]
+    }
+  ]
+}

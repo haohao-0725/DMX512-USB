@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "generic-beam-230w-7r-16ch",
+  "manufacturer": "Generic",
+  "model": "Beam 230W 7R 16ch",
+  "category": "moving-head",
+  "emitterType": "discharge-beam",
+  "notes": "常見 230W 7R Sharpy 風格 16ch 標準配置（實燈接入後可於燈庫編輯器微調）",
+  "modes": [
+    {
+      "name": "16CH",
+      "channels": [
+        { "index": 1, "name": "Pan", "role": "pan", "default": 127 },
+        { "index": 2, "name": "Pan Fine", "role": "pan_fine", "default": 0 },
+        { "index": 3, "name": "Tilt", "role": "tilt", "default": 127 },
+        { "index": 4, "name": "Tilt Fine", "role": "tilt_fine", "default": 0 },
+        { "index": 5, "name": "P/T Speed", "role": "pt_speed", "default": 0 },
+        { "index": 6, "name": "亮度", "role": "dimmer", "default": 0, "htp": true },
+        {
+          "index": 7,
+          "name": "閃爍",
+          "role": "strobe",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 3, "label": "關閉" },
+            { "min": 4, "max": 103, "label": "頻閃（慢 → 快）" },
+            { "min": 104, "max": 107, "label": "常亮" },
+            { "min": 108, "max": 250, "label": "隨機頻閃" },
+            { "min": 251, "max": 255, "label": "常亮" }
+          ]
+        },
+        {
+          "index": 8,
+          "name": "色盤",
+          "role": "color_wheel",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 9, "label": "白光", "colorHex": "#F5F5F0" },
+            { "min": 10, "max": 19, "label": "紅", "colorHex": "#E04848" },
+            { "min": 20, "max": 29, "label": "藍", "colorHex": "#3B7DDD" },
+            { "min": 30, "max": 39, "label": "綠", "colorHex": "#38A860" },
+            { "min": 40, "max": 49, "label": "黃", "colorHex": "#E6C645" },
+            { "min": 50, "max": 59, "label": "橘", "colorHex": "#E08030" },
+            { "min": 60, "max": 127, "label": "其他色片 / 半色" },
+            { "min": 128, "max": 255, "label": "彩虹旋轉" }
+          ]
+        },
+        { "index": 9, "name": "圖案盤 (Gobo)", "role": "gobo", "default": 0 },
+        {
+          "index": 10,
+          "name": "稜鏡 (Prism)",
+          "role": "prism",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 3, "label": "無稜鏡" },
+            { "min": 4, "max": 255, "label": "8 面稜鏡開啟" }
+          ]
+        },
+        {
+          "index": 11,
+          "name": "稜鏡旋轉",
+          "role": "prism_rot",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 127, "label": "定位" },
+            { "min": 128, "max": 190, "label": "順時針（快 → 慢）" },
+            { "min": 191, "max": 192, "label": "停止" },
+            { "min": 193, "max": 255, "label": "逆時針（慢 → 快）" }
+          ]
+        },
+        { "index": 12, "name": "霧化 (Frost)", "role": "frost", "default": 0 },
+        { "index": 13, "name": "對焦 (Focus)", "role": "focus", "default": 127 },
+        {
+          "index": 14,
+          "name": "特殊 / 點燈控制",
+          "role": "control",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 49, "label": "無動作" },
+            { "min": 50, "max": 59, "label": "關燈泡（維持 3 秒）" },
+            { "min": 75, "max": 84, "label": "開燈泡（維持 3 秒）" },
+            { "min": 100, "max": 119, "label": "內建自動模式" },
+            { "min": 240, "max": 255, "label": "系統重置（維持 3 秒）" }
+          ]
+        },
+        { "index": 15, "name": "內建巨集", "role": "macro", "default": 0 },
+        { "index": 16, "name": "保留 / 細對焦", "role": "generic", "default": 0 }
+      ]
+    }
+  ]
+}

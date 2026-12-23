@@ -1,7 +1,7 @@
 ---
 id: ADR-0003
 title: 技術棧選擇
-status: proposed
+status: accepted
 date: 2026-12-22
 related: [ADR-0004, SPEC-0001]
 ---
@@ -50,16 +50,20 @@ related: [ADR-0004, SPEC-0001]
 
 ## 決策
 
-**待使用者決定。**
+選擇 **選項 A：Rust core / backend + Tauri 2 + Web 前端（TypeScript + React + Vite + Tailwind CSS）**。
 
-建議的決定方式：
+具體選型：
 
-1. 先完成 SPEC-0001（硬體辨識）。探測工具不受此 ADR 限制，可用任何最快的語言（例如 Python）寫在 `tools/`。
-2. 以「Android 單機（Phase 6）有多重要」作為主要分歧點：
-   - 不重要或可以晚很久 → A 或 C
-   - 很重要，希望 core 共用 → A（Rust core 經 JNI）或 D
-3. 決定後把本 ADR 改為 `accepted`，並在 [coding.md](../conventions/coding.md) 補上工具表。
+- **Workspace**：Repo 根目錄 `Cargo.toml` 管理 `core/`、`drivers/*`、`apps/cli/`、`apps/desktop/src-tauri/`；前端位於 `apps/desktop/`（日後 3D 預覽用 Three.js）。
+- **USB 存取**：優先使用純 Rust、跨平台的 `nusb`（Windows 走 WinUSB、macOS 免裝驅動、無須編譯 C `libusb`），實作時驗證 low-speed control transfer 穩定度；必要時以 `rusb` 或 `windows-sys` WinUSB 備援。
+- **LAN 遙控服務**：`axum`（HTTP 靜態檔 + WebSocket 即時狀態與推桿指令），由 `apps/desktop` 內嵌啟動，同源提供平板多點觸控頁面。
+- **Windows 打包**：Tauri 2 使用系統內建 WebView2，產出小型安裝檔 / 單一可執行檔；跨平台支援 macOS（Phase 3 後驗證打包）。
+- **UI 設計**：HTML / CSS / Tailwind 直接搭配 `.agents/skills/unslop/` 審查。
 
 ## 後果
 
-決定後更新：`docs/architecture.md`、`docs/conventions/coding.md`、`.gitignore`（移除不需要的段落）、各模組 README。
+- `core/` 為純 Rust crate，零 IO，可 100% 單元測試，並可編譯至 Windows / macOS / 未來 Android。
+- 桌面與平板遙控共用 Web UI 技術與設計 tokens（`apps/remote-web/` 或由 `apps/desktop/` 同源輸出觸控視圖）。
+- 別台 Windows 電腦首次插上 CYL-6602 仍需綁定一次 `WinUSB`（後續可附 Zadig 說明或整合 `libwdi`）。
+- 開發機需安裝 **Rust（`rustup`）與 MSVC Build Tools**。
+- 已同步更新：`AGENTS.md`、`docs/architecture.md`、`docs/conventions/coding.md`、`docs/roadmap.md`、`.gitignore`。

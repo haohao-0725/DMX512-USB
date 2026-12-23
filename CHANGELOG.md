@@ -16,4 +16,7 @@
 - 將本機原廠光碟 `origin_data_ref/` 加入 `.gitignore` 並建立索引
 - 新增 `tools/usb-probe/`（純 Python + 原生 WinUSB），實測通過 `Sun-light` 字串、`0x11` 握手與 512-byte 連續傳輸（`52.5 fps`）
 - 新增 `tools/dmx-capture/`（搭配 nanoDLA / `sigrok-cli`）完成 DMX512 閉環驗證：`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots 精準吻合、`OUT1`/`OUT2` 同步鏡像，並發現韌體支援 `rand^0x01` 單通道寫入
+- 拍板技術棧 [ADR-0003](docs/adr/0003-tech-stack.md)（Rust + Tauri 2 + Web 前端）與 [ADR-0004](docs/adr/0004-remote-control-strategy.md)（LAN Web 多點觸控優先）
+- 新增 [SPEC-0002](docs/specs/SPEC-0002-core-and-drivers.md)、[SPEC-0003](docs/specs/SPEC-0003-fixtures-patch-and-show.md)、[SPEC-0004](docs/specs/SPEC-0004-desktop-and-lan-remote.md)
+- 新增 `fixtures/` JSON schema 與社團預設三款燈具（面光 2ch、RGBW 彩燈 8ch、Beam 230W 7R 16ch）
 - 查明 CYL-6602 原裝接法對子板 `3-1-2` 排座極性反相並確認紅燈為下 cmd 時閃一下；對調兩條排線左 / 右端子後複驗通過：`OUT2`（`99.994%`）與 `OUT1`（`99.995%`）皆已符合標準 DMX512（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`、`0` errors、`0` glitches），[SPEC-0001](docs/specs/SPEC-0001-device-identification.md) 標記為 `done`

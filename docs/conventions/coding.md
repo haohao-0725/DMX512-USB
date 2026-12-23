@@ -61,8 +61,10 @@ apps/*  ──►  core  ◄──  drivers/*
 - 跟硬體或協定細節有關的程式碼，註解附上對應文件連結，例如 `// see hardware/cyl-6602/usb-protocol.md#set-channel-range`。
 - 不留下被註解掉的程式碼、不留 `TODO` 而不附說明；TODO 格式：`TODO(<scope>): <what> — <why>`。
 
-## 各語言工具（技術棧決定後補上）
+## 各語言工具
 
-| 語言 | formatter | linter | 測試指令 |
+| 語言 | formatter | linter | 測試 / 建置指令 |
 | --- | --- | --- | --- |
-| _待定_ | | | |
+| Rust | `cargo fmt` | `cargo clippy --workspace --all-targets` | `cargo test --workspace` |
+| TypeScript / Web | `npm run format`（選用） | `npm run lint` / `tsc --noEmit` | `npm run build` |
+| Tauri 2 Desktop | — | — | `npm run tauri build`（在 `apps/desktop/`） |

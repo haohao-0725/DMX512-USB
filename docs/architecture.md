@@ -1,6 +1,16 @@
 # 架構
 
-狀態：**草案**。技術棧決定（[ADR-0003](adr/0003-tech-stack.md)）後，補上具體的語言與框架對應。
+狀態：**Accepted**（對應 [ADR-0003](adr/0003-tech-stack.md) 與 [ADR-0004](adr/0004-remote-control-strategy.md)）。
+
+## 技術棧對應
+
+| 層 | 技術 |
+| --- | --- |
+| `core/` | 純 Rust library crate（零 IO、假時鐘可測） |
+| `drivers/` | Rust traits（`dmx-driver-api`）+ `cyl-6602`（`nusb`）+ `simulator` |
+| `apps/cli/` | Rust binary crate |
+| `apps/desktop/` | Tauri 2（`src-tauri` 內嵌引擎與 `axum` LAN HTTP/WebSocket）+ React / TypeScript / Vite / Tailwind |
+| `apps/remote-web/` | 與桌面共用 React UI 觸控視圖，由 `axum` 同源提供給平板瀏覽器 |
 
 ## 分層
 

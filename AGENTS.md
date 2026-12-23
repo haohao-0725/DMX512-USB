@@ -16,11 +16,9 @@
 
 ## 目前狀態
 
-- **階段**：Phase 0，硬體辨識（見 [docs/roadmap.md](docs/roadmap.md)）
-- **技術棧**：尚未決定，見 [ADR-0003](docs/adr/0003-tech-stack.md)（Proposed）
-- 在 ADR-0003 變成 Accepted 之前：
-  - 不要在 `core/`、`drivers/`、`apps/` 建立正式的 build 系統、套件設定或產品程式碼
-  - 試驗性程式碼一律放 `experiments/`，硬體探測工具放 `tools/`
+- **階段**：Phase 0 完成，進入 Phase 1–3 實作（見 [docs/roadmap.md](docs/roadmap.md)）
+- **技術棧**：**Rust core / backend + Tauri 2 + Web 前端（React / TypeScript / Tailwind CSS）**，見 [ADR-0003](docs/adr/0003-tech-stack.md)（Accepted）
+- **平板策略**：LAN Web 多點觸控遙控優先，見 [ADR-0004](docs/adr/0004-remote-control-strategy.md)（Accepted）
 
 ## Repo 地圖
 

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "generic-wash-2ch",
+  "manufacturer": "Generic",
+  "model": "面光燈 2ch",
+  "category": "wash",
+  "emitterType": "single-color",
+  "notes": "社團基本面光燈（亮度、閃爍）",
+  "modes": [
+    {
+      "name": "2CH",
+      "channels": [
+        { "index": 1, "name": "亮度", "role": "dimmer", "default": 0, "htp": true },
+        {
+          "index": 2,
+          "name": "閃爍",
+          "role": "strobe",
+          "default": 0,
+          "capabilities": [
+            { "min": 0, "max": 7, "label": "常亮" },
+            { "min": 8, "max": 255, "label": "頻閃（慢 → 快）" }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0004
 title: 桌面即時控台與平板 LAN 多點觸控遙控
-status: in-progress
+status: done
 phase: 3
 created: 2026-12-23
 updated: 2026-12-23

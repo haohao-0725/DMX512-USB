@@ -26,4 +26,5 @@
 | [SPEC-0001](SPEC-0001-device-identification.md) | CYL-6602 裝置辨識與協定確認 | done | 0 |
 | [SPEC-0002](SPEC-0002-core-and-drivers.md) | Core 引擎、DMX Driver 介面與 CLI | done | 1 |
 | [SPEC-0003](SPEC-0003-fixtures-patch-and-show.md) | 燈庫、Patch、群組、場景與 Show 存檔 | done | 2 |
-| [SPEC-0004](SPEC-0004-desktop-and-lan-remote.md) | 桌面即時控台與平板 LAN 多點觸控遙控 | in-progress | 3 |
+| [SPEC-0004](SPEC-0004-desktop-and-lan-remote.md) | 桌面即時控台與平板 LAN 多點觸控遙控 | done | 3 |
+| [SPEC-0005](SPEC-0005-3d-preview-and-timeline.md) | 簡易 3D 舞台預覽、Cue List 與時間碼 Timeline | in-progress | 4 |

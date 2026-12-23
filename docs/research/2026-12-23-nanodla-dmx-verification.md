@@ -114,4 +114,19 @@ OUT1 (left=D0, mid=GND, right=D1, daughterboard unplugged):
 
 - [x] 確認 `OUT2` 差動對互補與反相極性
 - [x] 確認紅燈行為（下 cmd 時閃一下）
-- [ ] （硬體修復）將兩條排線各自的「左 ↔ 右」端子對調（不動中間 `GND`），使 `3-1-2` 排座變成標準 DMX512；對調插回子板後複驗 `OUT1` / `OUT2` 的 `XLR 3` 為正相且 `OUT1 Pin 7` DC 電壓正常（排除先前 `0.38 V`）
+- [x] （硬體修復）將兩條排線各自的「左 ↔ 右」端子對調（不動中間 `GND`），並複驗 `OUT2`（`99.994%`）與另一組排線（`99.995%`）皆已變為標準 DMX512（`D0 / XLR 3` 正相、`D1 / XLR 2` 反相、`BREAK=107.0 µs`、`MAB=23.5 µs`、`44.04 fps`、`0` errors、`0` glitches）
+- [ ] （選做）插回 `V1.0` 子板後，從正面 `XLR 3` 複測確認無異常（並順手複測 `OUT1 Pin 7` DC 電壓）
+
+### 4. 排線極性修復後複驗（2026-12-23）
+
+```text
+OUT2 swapped (left=D0->XLR3, mid=GND->XLR1, right=D1->XLR2):
+  ALL 0x00: D0=18.23% [NORM] | D1=81.77% [INV] | D0==NOT D1: 99.994%
+  ALL 0xFF: D0=90.45% [NORM] | D1= 9.56% [INV] | D0==NOT D1: 99.994%
+  PATTERN:  BREAK=107.0-108.5us MAB=23.2-23.5us 44.04fps SC=0x0 ferr=0 glitches=0 ALL PASS
+
+OUT1 swapped (left=D0->XLR3, mid=GND->XLR1, right=D1->XLR2):
+  ALL 0x00: D0=18.22% [NORM] | D1=81.79% [INV] | D0==NOT D1: 99.995%
+  ALL 0xFF: D0=90.43% [NORM] | D1= 9.58% [INV] | D0==NOT D1: 99.995%
+  PATTERN:  BREAK=107.0us MAB=23.5us 44.04fps SC=0x0 ferr=0 glitches=0 ALL PASS (edges 6832 vs 6832)
+```

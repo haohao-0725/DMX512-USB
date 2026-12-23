@@ -1,4 +1,5 @@
 use crate::commands::{parse_address, parse_universe, ConsoleSnapshot, EngineCommand, ServerMessage};
+use crate::server::discover_lan_urls;
 use dmx_core::{EngineState, ShowFile, UNIVERSE_LEN};
 use dmx_driver_api::{DeviceInfo, DmxOutput, DmxOutputProvider, OutputState, OutputStatus};
 use dmx_driver_cyl_6602::{Cyl6602Output, Cyl6602Provider};
@@ -12,6 +13,7 @@ use tracing::{info, warn};
 
 const DEFAULT_FPS: f32 = 40.0;
 const WS_THROTTLE: Duration = Duration::from_millis(66);
+const LAN_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 enum OutputControl {
     Rescan,
@@ -36,7 +38,9 @@ pub struct EngineHost {
     ws_tx: broadcast::Sender<String>,
     remote_clients: Arc<AtomicUsize>,
     server_port: u16,
-    lan_urls: Vec<String>,
+    lan_urls: Arc<Mutex<Vec<String>>>,
+    /// Shared monotonic origin used by BOTH `execute()` and the 40 fps `tick()` loop.
+    start_instant: Instant,
 }
 
 fn scan_all_devices() -> Vec<DeviceInfo> {
@@ -85,7 +89,8 @@ impl EngineHost {
         Self::start_inner(server_port, lan_urls, false)
     }
 
-    fn start_inner(server_port: u16, lan_urls: Vec<String>, probe_hardware: bool) -> Self {
+    fn start_inner(server_port: u16, initial_lan_urls: Vec<String>, probe_hardware: bool) -> Self {
+        let start_instant = Instant::now();
         let engine = Arc::new(Mutex::new(EngineState::with_default_club_show()));
         let devices = if probe_hardware {
             scan_all_devices()
@@ -102,13 +107,14 @@ impl EngineHost {
         let shutdown = Arc::new(AtomicBool::new(false));
         let (ws_tx, _) = broadcast::channel(64);
         let remote_clients = Arc::new(AtomicUsize::new(0));
+        let lan_urls = Arc::new(Mutex::new(initial_lan_urls));
 
         let engine_ref = Arc::clone(&engine);
         let output_ref = Arc::clone(&output_state);
         let shutdown_ref = Arc::clone(&shutdown);
         let ws_tx_ref = ws_tx.clone();
         let remote_ref = Arc::clone(&remote_clients);
-        let lan_urls_ref = lan_urls.clone();
+        let lan_urls_ref = Arc::clone(&lan_urls);
 
         let worker = thread::Builder::new()
             .name("dmx-output-loop".to_string())
@@ -124,10 +130,13 @@ impl EngineHost {
                 };
                 let mut available = initial_devices;
                 let period = Duration::from_secs_f32(1.0 / DEFAULT_FPS);
-                let start_instant = Instant::now();
                 let mut last_broadcast = Instant::now();
+                let mut last_lan_poll = Instant::now();
                 let mut last_frame = [0u8; UNIVERSE_LEN];
                 let mut last_state_sent = OutputState::Disconnected;
+                let mut last_scene_id: Option<String> = None;
+                let mut last_cue_id: Option<String> = None;
+                let mut last_timeline_playing = false;
 
                 {
                     let mut st = output_ref.lock().expect("output state lock poisoned");
@@ -189,14 +198,26 @@ impl EngineHost {
                         break;
                     }
 
+                    // Periodically re-check LAN interfaces so connecting Wi-Fi after launch updates URLs.
+                    if probe_hardware && last_lan_poll.elapsed() >= LAN_POLL_INTERVAL {
+                        last_lan_poll = Instant::now();
+                        let fresh = discover_lan_urls(server_port);
+                        let mut urls_guard = lan_urls_ref.lock().expect("lan_urls lock poisoned");
+                        if *urls_guard != fresh {
+                            *urls_guard = fresh;
+                            status_changed = true;
+                        }
+                    }
+
                     let now_ms = start_instant.elapsed().as_millis() as u64;
-                    let frame = {
+                    let (frame, scene_id, cue_id, playing) = {
                         let mut eng = engine_ref.lock().expect("engine lock poisoned");
-                        *eng.tick(now_ms).as_bytes()
+                        let f = *eng.tick(now_ms).as_bytes();
+                        let s = eng.snapshot();
+                        (f, s.active_scene_id, s.active_cue_id, s.timeline_playing)
                     };
 
                     if let Err(err) = output.write_universe(1, &frame) {
-                        // Do not panic or stall the loop; driver reports error and retries on cadence.
                         let st = output.status();
                         if st.state != last_state_sent {
                             warn!(error = %err, "DMX output write error");
@@ -217,14 +238,24 @@ impl EngineHost {
                     }
 
                     let frame_changed = frame != last_frame;
+                    let timeline_changed = playing
+                        || playing != last_timeline_playing
+                        || scene_id != last_scene_id
+                        || cue_id != last_cue_id;
                     last_frame = frame;
+                    last_scene_id = scene_id;
+                    last_cue_id = cue_id;
+                    last_timeline_playing = playing;
 
-                    if (status_changed || frame_changed) && last_broadcast.elapsed() >= WS_THROTTLE {
+                    if (status_changed || frame_changed || timeline_changed)
+                        && last_broadcast.elapsed() >= WS_THROTTLE
+                    {
                         let eng_snap = {
                             let eng = engine_ref.lock().expect("engine lock poisoned");
                             eng.snapshot()
                         };
                         let st = output_ref.lock().expect("output state lock poisoned").clone();
+                        let urls = lan_urls_ref.lock().expect("lan_urls lock poisoned").clone();
                         let snap = ConsoleSnapshot {
                             engine: eng_snap,
                             active_device: st.active_device,
@@ -232,11 +263,13 @@ impl EngineHost {
                             device_status: st.device_status,
                             target_fps: st.target_fps,
                             server_port,
-                            lan_urls: lan_urls_ref.clone(),
+                            lan_urls: urls,
                             remote_client_count: remote_ref.load(Ordering::Relaxed),
                             last_command_error: None,
                         };
-                        if let Ok(json) = serde_json::to_string(&ServerMessage::State { snapshot: snap }) {
+                        if let Ok(json) =
+                            serde_json::to_string(&ServerMessage::State { snapshot: snap })
+                        {
                             let _ = ws_tx_ref.send(json);
                         }
                         last_broadcast = Instant::now();
@@ -264,7 +297,12 @@ impl EngineHost {
             remote_clients,
             server_port,
             lan_urls,
+            start_instant,
         }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.start_instant.elapsed().as_millis() as u64
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
@@ -295,6 +333,7 @@ impl EngineHost {
             .lock()
             .expect("output state lock poisoned")
             .clone();
+        let urls = self.lan_urls.lock().expect("lan_urls lock poisoned").clone();
         ConsoleSnapshot {
             engine: eng_snap,
             active_device: st.active_device,
@@ -302,7 +341,7 @@ impl EngineHost {
             device_status: st.device_status,
             target_fps: st.target_fps,
             server_port: self.server_port,
-            lan_urls: self.lan_urls.clone(),
+            lan_urls: urls,
             remote_client_count: self.remote_clients.load(Ordering::Relaxed),
             last_command_error,
         }
@@ -331,13 +370,16 @@ impl EngineHost {
     }
 
     pub fn execute(&self, cmd: EngineCommand) -> Result<ConsoleSnapshot, String> {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let now_ms = self.now_ms();
 
         match cmd {
+            EngineCommand::RefreshLanUrls => {
+                let fresh = discover_lan_urls(self.server_port);
+                *self.lan_urls.lock().expect("lan_urls lock poisoned") = fresh;
+            }
             EngineCommand::RescanDevices => {
+                let fresh = discover_lan_urls(self.server_port);
+                *self.lan_urls.lock().expect("lan_urls lock poisoned") = fresh;
                 let _ = self.control_tx.send(OutputControl::Rescan);
             }
             EngineCommand::SwitchDevice { device_id } => {
@@ -348,6 +390,10 @@ impl EngineHost {
                 match other {
                     EngineCommand::SetBlackout { enabled } => eng.set_blackout(enabled),
                     EngineCommand::SetGrandMaster { value } => eng.set_grand_master(value),
+                    EngineCommand::SetAutoFade {
+                        enabled,
+                        full_travel_ms,
+                    } => eng.set_auto_fade(enabled, full_travel_ms),
                     EngineCommand::SetRawChannel { address, value } => {
                         let addr = parse_address(address)?;
                         eng.set_raw_channel(addr, value);
@@ -381,6 +427,28 @@ impl EngineHost {
                     EngineCommand::SetChaseInterval { interval_ms } => {
                         eng.set_chase_interval(interval_ms);
                     }
+                    EngineCommand::CueGo => eng.cue_go(now_ms).map_err(|e| e.to_string())?,
+                    EngineCommand::CueBack => eng.cue_back(now_ms).map_err(|e| e.to_string())?,
+                    EngineCommand::JumpCue { cue_id } => {
+                        eng.jump_cue(&cue_id, now_ms).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::UpsertCue { cue } => {
+                        eng.upsert_cue(cue).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::DeleteCue { cue_id } => {
+                        eng.delete_cue(&cue_id).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::TimelinePlay => eng.timeline_play(now_ms),
+                    EngineCommand::TimelinePause => eng.timeline_pause(),
+                    EngineCommand::TimelineStop => eng.timeline_stop(),
+                    EngineCommand::TimelineSeek { position_ms } => {
+                        eng.timeline_seek(position_ms, now_ms);
+                    }
+                    EngineCommand::SetTimecodeFps { fps } => eng.set_timecode_fps(fps),
+                    EngineCommand::SetTimelineDuration { duration_ms } => {
+                        eng.set_timeline_duration(duration_ms);
+                    }
+                    EngineCommand::SetTimeSource { source } => eng.set_time_source(source),
                     EngineCommand::UpsertFixtureDef { fixture } => {
                         eng.upsert_fixture_def(fixture)
                             .map_err(|e| e.to_string())?;
@@ -412,7 +480,13 @@ impl EngineHost {
                         eng.set_show(ShowFile::default_club_show())
                             .map_err(|e| e.to_string())?;
                     }
-                    EngineCommand::RescanDevices | EngineCommand::SwitchDevice { .. } => unreachable!(),
+                    EngineCommand::ResetBlankShow => {
+                        eng.set_show(ShowFile::blank_show())
+                            .map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::RefreshLanUrls
+                    | EngineCommand::RescanDevices
+                    | EngineCommand::SwitchDevice { .. } => unreachable!(),
                 }
             }
         }

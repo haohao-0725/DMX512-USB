@@ -56,6 +56,9 @@ pub enum CoreError {
     #[error("group not found: {0}")]
     GroupNotFound(String),
 
+    #[error("cue not found: {0}")]
+    CueNotFound(String),
+
     #[error("fixture definition '{0}' is still used by patched fixtures")]
     FixtureInUse(String),
 

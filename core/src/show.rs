@@ -2,10 +2,15 @@
 
 use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 use crate::fixture::{builtin_fixtures, FixtureDefinition};
+use crate::timeline::{Cue, TimecodeFps};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub const SHOW_SCHEMA_VERSION: u32 = 1;
+
+const fn default_timeline_duration_ms() -> u64 {
+    60_000
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +104,12 @@ pub struct ShowFile {
     pub groups: Vec<FixtureGroup>,
     pub scenes: Vec<Scene>,
     pub chases: Vec<Chase>,
+    #[serde(default)]
+    pub cues: Vec<Cue>,
+    #[serde(default = "default_timeline_duration_ms")]
+    pub timeline_duration_ms: u64,
+    #[serde(default)]
+    pub timecode_fps: TimecodeFps,
 }
 
 impl ShowFile {
@@ -120,6 +131,58 @@ impl ShowFile {
 
     pub fn find_chase(&self, id: &str) -> Option<&Chase> {
         self.chases.iter().find(|c| c.id == id)
+    }
+
+    pub fn find_cue(&self, id: &str) -> Option<&Cue> {
+        self.cues.iter().find(|c| c.id == id)
+    }
+
+    pub fn upsert_cue(&mut self, cue: Cue) -> Result<(), CoreError> {
+        if self.find_scene(&cue.scene_id).is_none() {
+            return Err(CoreError::SceneNotFound(cue.scene_id));
+        }
+        if let Some(existing) = self.cues.iter_mut().find(|c| c.id == cue.id) {
+            *existing = cue;
+        } else {
+            self.cues.push(cue);
+        }
+        self.sort_cues();
+        Ok(())
+    }
+
+    pub fn delete_cue(&mut self, cue_id: &str) -> Result<(), CoreError> {
+        let pos = self
+            .cues
+            .iter()
+            .position(|c| c.id == cue_id)
+            .ok_or_else(|| CoreError::CueNotFound(cue_id.to_string()))?;
+        self.cues.remove(pos);
+        Ok(())
+    }
+
+    pub fn sort_cues(&mut self) {
+        self.cues.sort_by(|a, b| match (a.timecode_ms, b.timecode_ms) {
+            (Some(ta), Some(tb)) => ta.cmp(&tb).then_with(|| a.number.total_cmp(&b.number)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.number.total_cmp(&b.number),
+        });
+    }
+
+    /// Creates a blank show keeping the three built-in club fixture definitions ready to patch.
+    pub fn blank_show() -> Self {
+        Self {
+            schema_version: SHOW_SCHEMA_VERSION,
+            name: "空白場次".to_string(),
+            fixture_library: builtin_fixtures(),
+            patch: Vec::new(),
+            groups: Vec::new(),
+            scenes: Vec::new(),
+            chases: Vec::new(),
+            cues: Vec::new(),
+            timeline_duration_ms: default_timeline_duration_ms(),
+            timecode_fps: TimecodeFps::default(),
+        }
     }
 
     pub fn total_patched_channels(&self) -> usize {
@@ -571,6 +634,79 @@ impl ShowFile {
             },
         ];
 
+        let cues = vec![
+            Cue {
+                id: "cue-1".to_string(),
+                number: 1.0,
+                name: "開場黑場".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(0),
+                fade_ms: 0,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-2".to_string(),
+                number: 2.0,
+                name: "面光進場".to_string(),
+                scene_id: "wash-half".to_string(),
+                timecode_ms: Some(2_000),
+                fade_ms: 1_500,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-3".to_string(),
+                number: 3.0,
+                name: "暖琥珀主歌".to_string(),
+                scene_id: "par-amber".to_string(),
+                timecode_ms: Some(6_000),
+                fade_ms: 1_000,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-4".to_string(),
+                number: 4.0,
+                name: "青藍橋段".to_string(),
+                scene_id: "par-cyan".to_string(),
+                timecode_ms: Some(12_000),
+                fade_ms: 800,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-5".to_string(),
+                number: 5.0,
+                name: "洋紅副歌".to_string(),
+                scene_id: "par-magenta".to_string(),
+                timecode_ms: Some(18_000),
+                fade_ms: 500,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-6".to_string(),
+                number: 6.0,
+                name: "Beam 白光定位".to_string(),
+                scene_id: "beam-home".to_string(),
+                timecode_ms: Some(24_000),
+                fade_ms: 400,
+                delay_ms: 0,
+                notes: None,
+            },
+            Cue {
+                id: "cue-7".to_string(),
+                number: 7.0,
+                name: "收尾歸零".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(30_000),
+                fade_ms: 1_500,
+                delay_ms: 0,
+                notes: None,
+            },
+        ];
+
         let show = Self {
             schema_version: SHOW_SCHEMA_VERSION,
             name: "社團預設場次".to_string(),
@@ -579,6 +715,9 @@ impl ShowFile {
             groups,
             scenes,
             chases,
+            cues,
+            timeline_duration_ms: 45_000,
+            timecode_fps: TimecodeFps::Fps30,
         };
         show.validate().expect("default club show must be valid");
         show
@@ -641,5 +780,32 @@ mod tests {
         let json = original.to_json_pretty().unwrap();
         let parsed = ShowFile::from_json(&json).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn blank_show_has_empty_patch_and_keeps_library() {
+        let blank = ShowFile::blank_show();
+        assert_eq!(blank.fixture_library.len(), 3);
+        assert!(blank.patch.is_empty());
+        assert!(blank.groups.is_empty());
+        assert!(blank.scenes.is_empty());
+        assert!(blank.chases.is_empty());
+        assert!(blank.cues.is_empty());
+        assert!(blank.validate().is_ok());
+    }
+
+    #[test]
+    fn legacy_show_json_without_cues_deserializes() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&ShowFile::default_club_show().to_json_pretty().unwrap()).unwrap();
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("cues");
+            obj.remove("timelineDurationMs");
+            obj.remove("timecodeFps");
+        }
+        let parsed = ShowFile::from_json(&value.to_string()).unwrap();
+        assert!(parsed.cues.is_empty());
+        assert_eq!(parsed.timeline_duration_ms, 60_000);
+        assert_eq!(parsed.timecode_fps, TimecodeFps::Fps30);
     }
 }

@@ -10,6 +10,7 @@ pub mod engine;
 pub mod fixture;
 pub mod merger;
 pub mod show;
+pub mod timeline;
 pub mod universe;
 
 pub use address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
@@ -24,4 +25,5 @@ pub use show::{
     Chase, FixtureGroup, PatchedFixture, RawChannelValue, Scene, SceneValue, ShowFile,
     SHOW_SCHEMA_VERSION,
 };
+pub use timeline::{format_timecode, Cue, TimeSource, TimecodeFps};
 pub use universe::Universe;

@@ -1,4 +1,7 @@
-use dmx_core::{DmxAddress, EngineSnapshot, FixtureDefinition, PatchedFixture, ShowFile, UniverseId};
+use dmx_core::{
+    Cue, DmxAddress, EngineSnapshot, FixtureDefinition, PatchedFixture, ShowFile, TimeSource,
+    TimecodeFps, UniverseId,
+};
 use dmx_driver_api::{DeviceInfo, OutputStatus};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +14,10 @@ pub enum EngineCommand {
     },
     SetGrandMaster {
         value: u8,
+    },
+    SetAutoFade {
+        enabled: bool,
+        full_travel_ms: u64,
     },
     SetRawChannel {
         address: u16,
@@ -40,6 +47,32 @@ pub enum EngineCommand {
     SetChaseInterval {
         interval_ms: u64,
     },
+    CueGo,
+    CueBack,
+    JumpCue {
+        cue_id: String,
+    },
+    UpsertCue {
+        cue: Cue,
+    },
+    DeleteCue {
+        cue_id: String,
+    },
+    TimelinePlay,
+    TimelinePause,
+    TimelineStop,
+    TimelineSeek {
+        position_ms: u64,
+    },
+    SetTimecodeFps {
+        fps: TimecodeFps,
+    },
+    SetTimelineDuration {
+        duration_ms: u64,
+    },
+    SetTimeSource {
+        source: TimeSource,
+    },
     UpsertFixtureDef {
         fixture: FixtureDefinition,
     },
@@ -61,6 +94,8 @@ pub enum EngineCommand {
         show: ShowFile,
     },
     ResetDefaultShow,
+    ResetBlankShow,
+    RefreshLanUrls,
     RescanDevices,
     SwitchDevice {
         device_id: String,

@@ -261,4 +261,31 @@ mod tests {
 
         host.shutdown();
     }
+
+    #[test]
+    fn chase_steps_automatically_with_shared_monotonic_clock() {
+        let host =
+            EngineHost::start_simulator_only(17412, vec!["http://127.0.0.1:17412/remote".to_string()]);
+        host.execute(EngineCommand::StartChase {
+            chase_id: "chase-red-blue".to_string(),
+        })
+        .unwrap();
+        assert_eq!(host.snapshot(None).engine.output_channels[17], 255); // Red
+        host.execute(EngineCommand::SetChaseInterval { interval_ms: 120 })
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(450);
+        let mut saw_blue = false;
+        while std::time::Instant::now() < deadline {
+            let snap = host.snapshot(None);
+            if snap.engine.active_scene_id.as_deref() == Some("par-blue")
+                && snap.engine.output_channels[19] == 255
+            {
+                saw_blue = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        assert!(saw_blue, "expected chase to advance from par-red to par-blue");
+        host.shutdown();
+    }
 }

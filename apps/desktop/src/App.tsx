@@ -126,19 +126,39 @@ export default function App() {
     return connRef.current.sendCommandChecked(cmd);
   };
 
-  // Global Spacebar play/pause shortcut (desktop only, ignores inputs/buttons).
+  // Global keyboard shortcuts (desktop only, ignores inputs/selects/buttons):
+  // Space = play/pause, ArrowLeft / ArrowRight = seek -5s / +5s.
   useEffect(() => {
     if (isRemote) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON' ||
+        target?.isContentEditable
+      ) {
         return;
       }
       const snap = snapshotRef.current;
       if (!snap) return;
-      e.preventDefault();
-      sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
+      if (e.code === 'Space') {
+        e.preventDefault();
+        sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        const deltaMs = e.code === 'ArrowRight' ? 5000 : -5000;
+        const nextMs = Math.max(
+          0,
+          Math.min(snap.engine.timelineDurationMs, snap.engine.timelinePositionMs + deltaMs),
+        );
+        sendCommand({ type: 'timelineSeek', position_ms: nextMs });
+        if (audioRef.current && audioRef.current.src) {
+          audioRef.current.currentTime = nextMs / 1000;
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);

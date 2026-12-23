@@ -510,7 +510,12 @@ export function Stage3DPreview({
           const dim = slotAt(ch, node.patch.address, 1) / 255;
           const strobe = slotAt(ch, node.patch.address, 2);
           const gate =
-            strobe >= 8 ? (Math.sin(now * (0.015 + (strobe / 255) * 0.08)) > 0 ? 1 : 0.08) : 1;
+            strobe >= 8
+              ? (() => {
+                  const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
+                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                })()
+              : 1;
           const level = dim * gate;
           node.coneMat.opacity = level * 0.26;
           node.spotMat.opacity = level * 0.36;
@@ -528,7 +533,12 @@ export function Stage3DPreview({
           const w = slotAt(ch, node.patch.address, 5) / 255;
           const strobe = slotAt(ch, node.patch.address, 6);
           const gate =
-            strobe >= 8 ? (Math.sin(now * (0.015 + (strobe / 255) * 0.08)) > 0 ? 1 : 0.08) : 1;
+            strobe >= 8
+              ? (() => {
+                  const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
+                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                })()
+              : 1;
           const level = dim * gate;
           const mr = Math.min(1, r + w * 0.92);
           const mg = Math.min(1, g + w * 0.92);
@@ -563,9 +573,14 @@ export function Stage3DPreview({
           const gate = shutterClosed
             ? 0
             : strobeActive
-              ? Math.sin(now * 0.04) > 0
-                ? 1
-                : 0.05
+              ? (() => {
+                  const hz =
+                    strobe <= 103
+                      ? 1 + ((strobe - 4) / 99) * 14
+                      : 6 + ((strobe - 108) / 142) * 10;
+                  const periodMs = 1000 / hz;
+                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                })()
               : 1;
           const level = dim * gate;
 

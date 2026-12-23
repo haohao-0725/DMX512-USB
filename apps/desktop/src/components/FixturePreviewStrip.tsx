@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { FixtureDefinition, PatchedFixture } from '../types';
 
 interface FixturePreviewStripProps {
@@ -25,6 +26,22 @@ function slotAt(channels: number[], address: number, offset: number): number {
   return channels[index] ?? 0;
 }
 
+/** Computes a crisp visual strobe gate (0 or 1) synced with wall time. */
+function strobeGate(nowMs: number, strobeRaw: number, isBeam: boolean): number {
+  if (isBeam) {
+    if (strobeRaw < 4) return 0; // shutter closed
+    const isStrobe = (strobeRaw >= 4 && strobeRaw <= 103) || (strobeRaw >= 108 && strobeRaw <= 250);
+    if (!isStrobe) return 1; // open steady
+    const hz = strobeRaw <= 103 ? 1 + ((strobeRaw - 4) / 99) * 14 : 6 + ((strobeRaw - 108) / 142) * 10;
+    const periodMs = 1000 / hz;
+    return nowMs % periodMs < periodMs * 0.45 ? 1 : 0.04;
+  }
+  if (strobeRaw < 8) return 1;
+  const hz = 1 + ((strobeRaw - 8) / 247) * 15;
+  const periodMs = 1000 / hz;
+  return nowMs % periodMs < periodMs * 0.45 ? 1 : 0.04;
+}
+
 /**
  * Main visual moment of the console: live fixture output strip with multi-select support.
  */
@@ -50,6 +67,30 @@ export function FixturePreviewStrip({
 
   const orderedIds = [...washes, ...pars, ...others].map((p) => p.id);
 
+  // Only tick a visual strobe animation frame when at least one fixture actively strobes.
+  const anyStrobing = patch.some((p) => {
+    const cat = defMap.get(p.fixtureId)?.category;
+    if (cat === 'wash') return slotAt(channels, p.address, 2) >= 8;
+    if (cat === 'par') return slotAt(channels, p.address, 6) >= 8;
+    if (cat === 'moving-head') {
+      const s = slotAt(channels, p.address, 7);
+      return (s >= 4 && s <= 103) || (s >= 108 && s <= 250);
+    }
+    return false;
+  });
+
+  const [strobeNow, setStrobeNow] = useState(0);
+  useEffect(() => {
+    if (!anyStrobing) return;
+    let raf = 0;
+    const step = (ts: number) => {
+      setStrobeNow(ts);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [anyStrobing]);
+
   const handleClick = (id: string, e: React.MouseEvent) => {
     if (e.shiftKey) {
       onSelectFixture(id, 'range', orderedIds);
@@ -63,7 +104,8 @@ export function FixturePreviewStrip({
   const renderWash = (p: PatchedFixture) => {
     const dim = slotAt(channels, p.address, 1);
     const strobe = slotAt(channels, p.address, 2);
-    const alpha = dim / 255;
+    const gate = strobe >= 8 ? strobeGate(strobeNow, strobe, false) : 1;
+    const alpha = (dim / 255) * gate;
     const selected = selectedSet.has(p.id);
     return (
       <button
@@ -97,7 +139,10 @@ export function FixturePreviewStrip({
   };
 
   const renderPar = (p: PatchedFixture) => {
-    const dim = slotAt(channels, p.address, 1) / 255;
+    const baseDim = slotAt(channels, p.address, 1) / 255;
+    const strobe = slotAt(channels, p.address, 6);
+    const gate = strobe >= 8 ? strobeGate(strobeNow, strobe, false) : 1;
+    const dim = baseDim * gate;
     const r = slotAt(channels, p.address, 2);
     const g = slotAt(channels, p.address, 3);
     const b = slotAt(channels, p.address, 4);
@@ -158,9 +203,12 @@ export function FixturePreviewStrip({
     const isMoving = def?.category === 'moving-head';
     const pan = isMoving ? slotAt(channels, p.address, 1) / 255 : 0.5;
     const tilt = isMoving ? slotAt(channels, p.address, 3) / 255 : 0.5;
-    const dim = isMoving
+    const baseDim = isMoving
       ? slotAt(channels, p.address, 6) / 255
       : slotAt(channels, p.address, 1) / 255;
+    const strobe = isMoving ? slotAt(channels, p.address, 7) : 0;
+    const gate = isMoving ? strobeGate(strobeNow, strobe, true) : 1;
+    const dim = baseDim * gate;
     const colorRaw = isMoving ? slotAt(channels, p.address, 8) : 0;
     const wheel = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? '#e8e6e0';
     const selected = selectedSet.has(p.id);

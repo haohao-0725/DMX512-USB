@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import type { ConsoleConnection } from '../client';
+import { NumericInput } from '../components/NumericInput';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import type {
   ConsoleSnapshot,
@@ -227,15 +228,23 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                         { key: 'y', label: '高度 Y (m)', min: 0.1, max: 6.5, step: 0.1 },
                         { key: 'z', label: '前後位置 Z (m)', min: -5, max: 5, step: 0.1 },
                         { key: 'yawDeg', label: '水平轉角 Yaw (°)', min: -180, max: 180, step: 2 },
-                        { key: 'pitchDeg', label: '俯仰角 Pitch (°)', min: -90, max: 90, step: 2 },
+                        { key: 'pitchDeg', label: '俯仰角 Pitch (°)', min: -180, max: 180, step: 2 },
                       ] as const
                     ).map((field) => (
-                      <label key={field.key} className="flex flex-col gap-1">
-                        <div className="flex justify-between">
+                      <div key={field.key} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-[#a1a1a6]">{field.label}</span>
-                          <span className="font-mono-num text-[#ededed]">
-                            {placement[field.key].toFixed(field.step < 1 ? 1 : 0)}
-                          </span>
+                          <NumericInput
+                            value={placement[field.key]}
+                            min={field.min}
+                            max={field.max}
+                            step={field.step}
+                            decimals={field.step < 1 ? 1 : 0}
+                            ariaLabel={field.label}
+                            title={field.label}
+                            className="w-20"
+                            onCommit={(next) => updatePlacement({ [field.key]: next })}
+                          />
                         </div>
                         <input
                           type="range"
@@ -244,10 +253,23 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                           step={field.step}
                           value={placement[field.key]}
                           onChange={(e) => updatePlacement({ [field.key]: Number(e.target.value) })}
+                          onWheel={(e) => {
+                            e.preventDefault();
+                            const mult = e.shiftKey ? 5 : 1;
+                            const delta = e.deltaY < 0 ? field.step * mult : -field.step * mult;
+                            const next = Math.max(
+                              field.min,
+                              Math.min(field.max, Number((placement[field.key] + delta).toFixed(field.step < 1 ? 1 : 0))),
+                            );
+                            updatePlacement({ [field.key]: next });
+                          }}
                           className="w-full accent-[#d9922e] cursor-pointer"
                         />
-                      </label>
+                      </div>
                     ))}
+                    <p className="text-[11px] text-[#85858b]">
+                      提示：高度設為 0.1–0.3 m 並將 Pitch 設為 ±180°，即可模擬地板往上打的光束；滑桿與數值框皆支援滾輪微調（按住 Shift 為 5×）。
+                    </p>
                   </div>
                 ) : null}
               </>
@@ -303,17 +325,20 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                     ).map((f) => (
                       <label key={f.key} className="flex flex-col gap-0.5 text-[#85858b]">
                         <span>{f.label}</span>
-                        <input
-                          type="number"
-                          step={f.step}
+                        <NumericInput
                           value={sup[f.key]}
-                          onChange={(e) =>
+                          min={f.key === 'height' || f.key === 'width' ? 0.1 : -12}
+                          max={12}
+                          step={f.step}
+                          decimals={1}
+                          ariaLabel={`${sup.name} ${f.label}`}
+                          title={`${sup.name} ${f.label}`}
+                          onCommit={(next) =>
                             onCommand({
                               type: 'upsertStageSupport',
-                              support: { ...sup, [f.key]: Number(e.target.value) },
+                              support: { ...sup, [f.key]: next },
                             })
                           }
-                          className="h-7 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
                         />
                       </label>
                     ))}

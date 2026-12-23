@@ -2,7 +2,9 @@ import { useRef, useState } from 'react';
 import { Box, Camera, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
+import { NumericInput } from '../components/NumericInput';
 import { Stage3DPreview } from '../components/Stage3DPreview';
+import { useTapTempo } from '../hooks/useTapTempo';
 import {
   CHANNEL_ROLE_LABELS,
   isFixtureInTimelineScope,
@@ -126,6 +128,15 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
     ? show.chases.find((c) => c.id === engine.activeChaseId)
     : undefined;
   const chaseInterval = engine.chaseIntervalMs ?? activeChase?.intervalMs ?? 800;
+  const chaseBpm = Math.max(24, Math.min(300, Math.round(60000 / Math.max(200, chaseInterval))));
+  const setChaseBpm = (bpm: number) => {
+    const clamped = Math.max(24, Math.min(300, Math.round(bpm)));
+    onCommand({
+      type: 'setChaseInterval',
+      interval_ms: Math.max(120, Math.min(2500, Math.round(60000 / clamped))),
+    });
+  };
+  const liveTap = useTapTempo((bpm) => setChaseBpm(bpm));
 
   // Detect closed Beam shutter so the operator immediately knows why Dimmer alone shows no beam.
   const isPrimaryBeam = primaryDef?.category === 'moving-head';
@@ -620,8 +631,8 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                     </span>
                     <span className="font-mono-num text-xs text-[#85858b] shrink-0">
                       {running
-                        ? `步驟 ${engine.chaseStepIndex + 1}/${chase.stepSceneIds.length}`
-                        : `${chase.stepSceneIds.length} 步 · ${chase.intervalMs} ms`}
+                        ? `步驟 ${engine.chaseStepIndex + 1}/${chase.stepSceneIds.length} · ${chaseBpm} BPM`
+                        : `${chase.stepSceneIds.length} 步`}
                     </span>
                   </button>
                 );
@@ -629,27 +640,49 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             </div>
 
             <div className="flex flex-col gap-2 border-t border-[rgba(237,237,237,0.08)] pt-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#a1a1a6]">輪替間隔</span>
-                <span className="font-mono-num text-[#ededed]">
-                  {chaseInterval} ms（{Math.round(60000 / Math.max(80, chaseInterval))} BPM）
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-[#a1a1a6]">統一輪替速度（開啟前也可預調）</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={liveTap.tap}
+                    className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.14)] text-[11px] font-medium text-[#ededed] hover:bg-[#2d2d30] cursor-pointer"
+                    title="連續點擊測速並直接套用至輪替速度"
+                  >
+                    TAP BPM
+                  </button>
+                  <NumericInput
+                    value={chaseBpm}
+                    min={24}
+                    max={300}
+                    step={1}
+                    decimals={0}
+                    suffix="BPM"
+                    className="w-24"
+                    ariaLabel="統一輪替 BPM"
+                    title={`約 ${chaseInterval} ms / 步`}
+                    onCommit={setChaseBpm}
+                  />
+                </div>
               </div>
               <input
                 type="range"
-                min={120}
-                max={2500}
-                step={20}
-                value={chaseInterval}
-                onChange={(e) =>
-                  onCommand({
-                    type: 'setChaseInterval',
-                    interval_ms: Number(e.target.value),
-                  })
-                }
-                aria-label="輪替間隔毫秒"
+                min={24}
+                max={300}
+                step={1}
+                value={chaseBpm}
+                onChange={(e) => setChaseBpm(Number(e.target.value))}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const mult = e.shiftKey ? 5 : 1;
+                  setChaseBpm(chaseBpm + (e.deltaY < 0 ? mult : -mult));
+                }}
+                aria-label="統一輪替 BPM 推桿"
                 className="w-full accent-[#d9922e] cursor-pointer"
               />
+              <span className="text-[11px] text-[#85858b] font-mono-num">
+                每步間隔 {chaseInterval} ms（支援滾輪微調，Shift+滾輪 5×）
+              </span>
             </div>
           </section>
         </div>

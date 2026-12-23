@@ -508,7 +508,6 @@ impl EngineState {
         self.active_fades.clear();
         self.active_scene_id = None;
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
         self.active_fx_layers = None;
         self.pending_cue = None;
         self.active_cue_id = None;
@@ -591,7 +590,6 @@ impl EngineState {
             .ok_or_else(|| CoreError::SceneNotFound(scene_id.to_string()))?
             .clone();
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
         self.active_fx_layers = None;
         self.fx_layer.clear();
         self.pending_cue = None;
@@ -710,7 +708,6 @@ impl EngineState {
         self.active_chase_id = Some(chase.id);
         self.chase_step_index = 0;
         self.chase_last_step_ms = now_ms;
-        self.chase_interval_override_ms = None;
         self.apply_scene(&first_scene, now_ms, chase.fade_ms, self.active_cue_id.is_some());
         self.active_scene_id = Some(first_scene_id);
         Ok(())
@@ -718,7 +715,6 @@ impl EngineState {
 
     pub fn stop_chase(&mut self) {
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
     }
 
     pub fn set_chase_interval(&mut self, interval_ms: u64) {
@@ -770,7 +766,6 @@ impl EngineState {
         }
 
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
 
         if let Some(scene) = self.show.find_scene(&scene_id).cloned() {
             self.apply_scene(&scene, now_ms, fade_ms, true);
@@ -1127,9 +1122,10 @@ impl EngineState {
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
-        let chase_interval_ms = self.active_chase_id.as_ref().and_then(|cid| {
-            self.chase_interval_override_ms
-                .or_else(|| self.show.find_chase(cid).map(|c| c.interval_ms))
+        let chase_interval_ms = self.chase_interval_override_ms.or_else(|| {
+            self.active_chase_id
+                .as_ref()
+                .and_then(|cid| self.show.find_chase(cid).map(|c| c.interval_ms))
         });
         let mut manual_targets = BTreeMap::new();
         for (index, val) in self.programmer_targets.iter().enumerate() {
@@ -1238,6 +1234,21 @@ mod tests {
         clock.advance_ms(800);
         engine.tick(clock.now_ms());
         assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
+    }
+
+    #[test]
+    fn global_chase_interval_persists_before_starting_chase() {
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        engine.set_chase_interval(350);
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
+        engine.start_chase("chase-rgbw", clock.now_ms()).unwrap();
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
+        clock.advance_ms(350);
+        engine.tick(clock.now_ms());
+        assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
+        engine.stop_chase();
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
     }
 
     #[test]

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Eraser, Play, Square } from 'lucide-react';
+import { Box, Eraser, Play, Square } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
 import { HoldButton } from '../components/HoldButton';
+import { Stage3DPreview } from '../components/Stage3DPreview';
 import type { ChannelRole, ConsoleSnapshot, DisplayUnit, EngineCommand } from '../types';
 
 interface LiveViewProps {
@@ -31,6 +32,7 @@ function roleColor(role: ChannelRole): string {
 export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const { engine } = snapshot;
   const { show, outputChannels } = engine;
+  const [show3D, setShow3D] = useState(false);
   const [selectedFixtureId, setSelectedFixtureId] = useState<string | null>(
     show.patch[8]?.id ?? show.patch[0]?.id ?? null,
   );
@@ -47,8 +49,43 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
     : undefined;
   const chaseInterval = engine.chaseIntervalMs ?? activeChase?.intervalMs ?? 800;
 
+  if (show.patch.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 p-8 h-[60vh] text-center">
+        <h2 className="text-base font-semibold text-[#ededed]">目前是空白場次</h2>
+        <p className="text-sm text-[#85858b] max-w-md">
+          請到上方「燈庫與 Patch」加入燈具與起始位址，或到「場次與連線」載入現有 Show JSON。
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1600px] mx-auto w-full">
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          onClick={() => setShow3D((v) => !v)}
+          className={`h-8 px-3 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            show3D
+              ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
+              : 'bg-[#19191b] border-[rgba(237,237,237,0.1)] text-[#a1a1a6] hover:text-[#ededed]'
+          }`}
+        >
+          <Box size={14} strokeWidth={1.5} />
+          {show3D ? '隱藏 3D 舞台' : '展開 3D 舞台預覽'}
+        </button>
+      </div>
+
+      {show3D ? (
+        <Stage3DPreview
+          patch={show.patch}
+          library={show.fixtureLibrary}
+          channels={outputChannels}
+          heightClass="h-[300px]"
+        />
+      ) : null}
+
       <FixturePreviewStrip
         patch={show.patch}
         library={show.fixtureLibrary}
@@ -66,20 +103,25 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
               <span className="text-xs text-[#85858b]">支援多指同時拖曳</span>
             </div>
             <div className="flex flex-wrap gap-3 overflow-x-auto pb-1">
-              {show.groups.map((group) => (
-                <Fader
-                  key={group.id}
-                  label={group.name}
-                  sublabel={`${group.fixtureIds.length} 顆`}
-                  value={engine.groupLevels[group.id] ?? 0}
-                  unit={unit}
-                  heightClass="h-48"
-                  widthClass="w-20"
-                  onChange={(value) =>
-                    onCommand({ type: 'setGroupLevel', group_id: group.id, value })
-                  }
-                />
-              ))}
+              {show.groups.map((group) => {
+                const firstPatch = show.patch.find((p) => group.fixtureIds.includes(p.id));
+                const actualVal = firstPatch ? (outputChannels[firstPatch.address - 1] ?? 0) : 0;
+                return (
+                  <Fader
+                    key={group.id}
+                    label={group.name}
+                    sublabel={`${group.fixtureIds.length} 顆`}
+                    value={engine.groupLevels[group.id] ?? 0}
+                    actualValue={engine.autoFadeEnabled ? actualVal : undefined}
+                    unit={unit}
+                    heightClass="h-48"
+                    widthClass="w-20"
+                    onChange={(value) =>
+                      onCommand({ type: 'setGroupLevel', group_id: group.id, value })
+                    }
+                  />
+                );
+              })}
             </div>
           </section>
 
@@ -101,13 +143,15 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {selectedMode.channels.map((ch) => {
                   const address = selectedFixture.address + ch.index - 1;
-                  const currentVal = outputChannels[address - 1] ?? 0;
+                  const actualVal = outputChannels[address - 1] ?? 0;
+                  const targetVal = engine.manualTargets[String(address)] ?? actualVal;
                   return (
                     <Fader
                       key={ch.index}
                       label={ch.name}
                       sublabel={`${address}`}
-                      value={currentVal}
+                      value={engine.autoFadeEnabled ? targetVal : actualVal}
+                      actualValue={engine.autoFadeEnabled ? actualVal : undefined}
                       unit={unit}
                       fillColor={roleColor(ch.role)}
                       heightClass="h-44"
@@ -214,7 +258,9 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                       <span className="text-[13px] font-medium truncate">{chase.name}</span>
                     </span>
                     <span className="font-mono-num text-xs text-[#85858b] shrink-0">
-                      {chase.stepSceneIds.length} 步 · {chase.intervalMs} ms
+                      {running
+                        ? `步驟 ${engine.chaseStepIndex + 1}/${chase.stepSceneIds.length}`
+                        : `${chase.stepSceneIds.length} 步 · ${chase.intervalMs} ms`}
                     </span>
                   </button>
                 );

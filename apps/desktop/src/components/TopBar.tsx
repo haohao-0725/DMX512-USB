@@ -1,4 +1,5 @@
 import {
+  Clock3,
   Grid3x3,
   Radio,
   SlidersVertical,
@@ -9,7 +10,7 @@ import {
 import { Fader } from './Fader';
 import type { ConsoleSnapshot, DisplayUnit } from '../types';
 
-export type DesktopTab = 'live' | 'channels' | 'patch' | 'show';
+export type DesktopTab = 'live' | 'timeline' | 'channels' | 'patch' | 'show';
 
 interface TopBarProps {
   isRemote: boolean;
@@ -25,6 +26,7 @@ interface TopBarProps {
 
 const DESKTOP_TABS: { id: DesktopTab; label: string; icon: typeof SlidersVertical }[] = [
   { id: 'live', label: '現場控制', icon: SlidersVertical },
+  { id: 'timeline', label: '時間碼與 3D', icon: Clock3 },
   { id: 'channels', label: '通道覆蓋', icon: Grid3x3 },
   { id: 'patch', label: '燈庫與 Patch', icon: TableProperties },
   { id: 'show', label: '場次與連線', icon: Radio },
@@ -66,9 +68,9 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 shrink-0 bg-[#0f0f10] border-b border-[rgba(237,237,237,0.08)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 min-h-[60px]">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 min-h-[60px]">
         {/* Brand + honest output status */}
-        <div className="flex items-center gap-4 min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <svg
               width="20"
@@ -103,11 +105,9 @@ export function TopBar({
           </div>
 
           {!isRemote && snapshot ? (
-            <div className="hidden xl:flex items-center gap-1.5 text-xs text-[#85858b] shrink-0">
+            <div className="hidden 2xl:flex items-center gap-1.5 text-xs text-[#85858b] shrink-0">
               <Wifi size={14} strokeWidth={1.5} />
-              <span className="font-mono-num">
-                平板 {snapshot.remoteClientCount}
-              </span>
+              <span className="font-mono-num">平板 {snapshot.remoteClientCount}</span>
             </div>
           ) : null}
         </div>
@@ -116,7 +116,7 @@ export function TopBar({
         {!isRemote ? (
           <nav
             aria-label="主導覽"
-            className="flex items-center gap-1 rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.08)] p-1"
+            className="flex flex-wrap items-center gap-1 rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.08)] p-1"
           >
             {DESKTOP_TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
@@ -125,45 +125,44 @@ export function TopBar({
                   key={id}
                   type="button"
                   onClick={() => onSelectTab(id)}
-                  className={`inline-flex items-center gap-2 rounded-md px-3 h-8 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#232325] text-[#ededed] border border-[rgba(237,237,237,0.12)]'
                       : 'text-[#a1a1a6] hover:text-[#ededed] border border-transparent'
                   }`}
                 >
-                  <Icon size={16} strokeWidth={1.5} className="shrink-0" />
+                  <Icon size={15} strokeWidth={1.5} className="shrink-0" />
                   <span>{label}</span>
                 </button>
               );
             })}
           </nav>
-        ) : (
-          <div className="flex items-center gap-2 text-xs text-[#a1a1a6]">
-            <span>平板遙控</span>
-          </div>
-        )}
+        ) : null}
 
         {/* Always-visible controls: Unit switch, Grand Master, Blackout */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onToggleUnit}
-            className="h-9 min-w-[56px] px-2.5 rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.1)] text-xs font-mono-num text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#232325] transition-colors cursor-pointer"
-            title="切換 DMX 顯示單位"
+            className="h-9 min-w-[54px] px-2 rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.1)] text-xs font-mono-num text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#232325] transition-colors cursor-pointer"
+            title="切換數值顯示為 DMX（0–255）或百分比（0–100%）"
           >
             {unit === 'dmx' ? '0–255' : '0–100%'}
           </button>
 
-          <div className={isRemote ? 'w-44' : 'w-52'}>
+          <div
+            className={isRemote ? 'w-44' : 'w-48'}
+            title="Grand Master 總亮度倍數（0 = 全暗，255 = 100% 原始亮度，僅縮放亮度軌）"
+          >
             <Fader
               label="主控"
               value={grandMaster}
               unit={unit}
               orientation="horizontal"
-              widthClass="w-28"
+              widthClass="w-24"
               fillColor={blackout ? '#52525b' : '#d9922e'}
               onChange={onGrandMasterChange}
-              ariaLabel="Grand Master 主控推桿"
+              ariaLabel="Grand Master 總亮度倍數推桿"
             />
           </div>
 
@@ -171,8 +170,8 @@ export function TopBar({
             type="button"
             onClick={onBlackoutToggle}
             aria-pressed={blackout}
-            className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors cursor-pointer px-4 whitespace-nowrap ${
-              isRemote ? 'h-12 min-w-[116px] text-sm' : 'h-10 min-w-[108px] text-[13px]'
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors cursor-pointer px-3.5 whitespace-nowrap ${
+              isRemote ? 'h-12 min-w-[104px] text-sm' : 'h-10 min-w-[96px] text-[13px]'
             } ${
               blackout
                 ? 'bg-[#e5484d] text-[#ededed] border border-[#f26b6f]'

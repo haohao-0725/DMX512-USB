@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  FilePlus2,
   FolderOpen,
   RefreshCw,
   RotateCcw,
@@ -157,6 +158,18 @@ export function ShowRemoteView({
                 setNotice({ kind: 'ok', text: '已還原為社團預設場次（112 ch）。' });
               }}
             />
+            <HoldButton
+              label="空白場次（空白 Patch）"
+              holdingLabel="按住清空"
+              icon={<FilePlus2 size={15} strokeWidth={1.5} />}
+              onConfirm={() => {
+                onCommand({ type: 'resetBlankShow' });
+                setNotice({
+                  kind: 'ok',
+                  text: '已建立空白場次（保留 3 款預設燈庫，Patch 為空）。',
+                });
+              }}
+            />
           </div>
         </section>
 
@@ -169,9 +182,23 @@ export function ShowRemoteView({
                 平板連到同一個 Wi-Fi 或筆電熱點後，以瀏覽器開啟下列網址即可即時控制。
               </p>
             </div>
-            <div className="flex items-center gap-1.5 rounded-md bg-[#141415] border border-[rgba(237,237,237,0.08)] px-2.5 py-1 text-xs shrink-0">
-              <Smartphone size={14} strokeWidth={1.5} className="text-[#a1a1a6]" />
-              <span className="font-mono-num text-[#ededed]">{snapshot.remoteClientCount}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onCommand({ type: 'refreshLanUrls' });
+                  setNotice({ kind: 'ok', text: '已重新偵測區網 IP 位址。' });
+                }}
+                className="h-8 px-2.5 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1 hover:bg-[#2c2c2f] cursor-pointer"
+                title="先開軟體後才連上 Wi-Fi 時可點此更新 IP"
+              >
+                <RefreshCw size={13} strokeWidth={1.5} />
+                重新偵測 IP
+              </button>
+              <div className="flex items-center gap-1.5 rounded-md bg-[#141415] border border-[rgba(237,237,237,0.08)] px-2.5 py-1 text-xs">
+                <Smartphone size={14} strokeWidth={1.5} className="text-[#a1a1a6]" />
+                <span className="font-mono-num text-[#ededed]">{snapshot.remoteClientCount}</span>
+              </div>
             </div>
           </div>
 

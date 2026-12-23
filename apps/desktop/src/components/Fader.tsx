@@ -4,7 +4,10 @@ import { formatDmxValue, type DisplayUnit } from '../types';
 interface FaderProps {
   label: string;
   sublabel?: string;
+  /** Target value controlled by the fader knob (`0..=255`). */
   value: number;
+  /** Optional actual output value chasing the target during auto-fade slew. */
+  actualValue?: number;
   unit: DisplayUnit;
   orientation?: 'vertical' | 'horizontal';
   fillColor?: string;
@@ -23,6 +26,7 @@ export function Fader({
   label,
   sublabel,
   value,
+  actualValue,
   unit,
   orientation = 'vertical',
   fillColor = '#d9922e',
@@ -39,6 +43,10 @@ export function Fader({
 
   const clamped = Math.max(0, Math.min(255, Math.round(value)));
   const ratio = clamped / 255;
+  const actualClamped =
+    actualValue === undefined ? clamped : Math.max(0, Math.min(255, Math.round(actualValue)));
+  const actualRatio = actualClamped / 255;
+  const showLag = actualValue !== undefined && Math.abs(actualClamped - clamped) > 1;
 
   const updateFromClient = useCallback(
     (clientX: number, clientY: number) => {
@@ -102,7 +110,7 @@ export function Fader({
 
   if (orientation === 'horizontal') {
     return (
-      <div className="flex items-center gap-3 select-none">
+      <div className="flex items-center gap-2 select-none">
         {label ? (
           <span className="text-xs text-[#a1a1a6] whitespace-nowrap">{label}</span>
         ) : null}
@@ -125,7 +133,7 @@ export function Fader({
           <div className="relative h-2 w-full rounded bg-[#232325] overflow-hidden">
             <div
               className="absolute inset-y-0 left-0"
-              style={{ width: `${ratio * 100}%`, backgroundColor: fillColor }}
+              style={{ width: `${actualRatio * 100}%`, backgroundColor: fillColor }}
             />
           </div>
           <div
@@ -145,8 +153,17 @@ export function Fader({
       className={`flex flex-col items-center gap-2 select-none ${widthClass} shrink-0`}
       data-fader-label={label}
     >
-      <div className="font-mono-num text-xs text-[#ededed] leading-4 h-4">
-        {formatDmxValue(clamped, unit)}
+      <div className="flex flex-col items-center h-8 justify-end leading-tight">
+        <span className="font-mono-num text-xs text-[#ededed]">
+          {formatDmxValue(actualClamped, unit)}
+        </span>
+        {showLag ? (
+          <span className="font-mono-num text-[10px] text-[#d9922e]">
+            目標 {formatDmxValue(clamped, unit)}
+          </span>
+        ) : (
+          <span className="h-[13px]" aria-hidden="true" />
+        )}
       </div>
 
       <div
@@ -169,10 +186,16 @@ export function Fader({
             : 'border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
         }`}
       >
-        <div className="relative h-full w-2 rounded bg-[#232325] overflow-hidden">
+        <div className="relative h-full w-2.5 rounded bg-[#232325] overflow-hidden">
+          {showLag ? (
+            <div
+              className="absolute inset-x-0 bottom-0 opacity-25"
+              style={{ height: `${ratio * 100}%`, backgroundColor: fillColor }}
+            />
+          ) : null}
           <div
             className="absolute inset-x-0 bottom-0"
-            style={{ height: `${ratio * 100}%`, backgroundColor: fillColor }}
+            style={{ height: `${actualRatio * 100}%`, backgroundColor: fillColor }}
           />
         </div>
         <div

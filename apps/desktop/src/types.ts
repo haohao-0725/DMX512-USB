@@ -116,6 +116,20 @@ export interface Chase {
   fadeMs: number;
 }
 
+export type TimecodeFps = 'fps24' | 'fps25' | 'fps2997Df' | 'fps30';
+export type TimeSource = 'internal' | 'audio' | 'ltc' | 'mtc';
+
+export interface Cue {
+  id: string;
+  number: number;
+  name: string;
+  sceneId: string;
+  timecodeMs?: number;
+  fadeMs: number;
+  delayMs: number;
+  notes?: string;
+}
+
 export interface ShowFile {
   schemaVersion: number;
   name: string;
@@ -124,6 +138,9 @@ export interface ShowFile {
   groups: FixtureGroup[];
   scenes: Scene[];
   chases: Chase[];
+  cues: Cue[];
+  timelineDurationMs: number;
+  timecodeFps: TimecodeFps;
 }
 
 export interface DeviceCapabilities {
@@ -155,12 +172,22 @@ export interface OutputStatus {
 export interface EngineSnapshot {
   blackout: boolean;
   grandMaster: number;
+  autoFadeEnabled: boolean;
+  autoFadeMs: number;
   activeSceneId?: string;
   activeChaseId?: string;
   chaseStepIndex: number;
   chaseIntervalMs?: number;
+  activeCueId?: string;
+  timelinePlaying: boolean;
+  timelinePositionMs: number;
+  timelineDurationMs: number;
+  timecodeFps: TimecodeFps;
+  timecodeFormatted: string;
+  timeSource: TimeSource;
   groupLevels: Record<string, number>;
   outputChannels: number[];
+  manualTargets: Record<string, number>;
   show: ShowFile;
 }
 
@@ -179,6 +206,7 @@ export interface ConsoleSnapshot {
 export type EngineCommand =
   | { type: 'setBlackout'; enabled: boolean }
   | { type: 'setGrandMaster'; value: number }
+  | { type: 'setAutoFade'; enabled: boolean; full_travel_ms: number }
   | { type: 'setRawChannel'; address: number; value: number }
   | { type: 'clearRawOverride'; address: number }
   | { type: 'clearProgrammer' }
@@ -188,6 +216,18 @@ export type EngineCommand =
   | { type: 'startChase'; chase_id: string }
   | { type: 'stopChase' }
   | { type: 'setChaseInterval'; interval_ms: number }
+  | { type: 'cueGo' }
+  | { type: 'cueBack' }
+  | { type: 'jumpCue'; cue_id: string }
+  | { type: 'upsertCue'; cue: Cue }
+  | { type: 'deleteCue'; cue_id: string }
+  | { type: 'timelinePlay' }
+  | { type: 'timelinePause' }
+  | { type: 'timelineStop' }
+  | { type: 'timelineSeek'; position_ms: number }
+  | { type: 'setTimecodeFps'; fps: TimecodeFps }
+  | { type: 'setTimelineDuration'; duration_ms: number }
+  | { type: 'setTimeSource'; source: TimeSource }
   | { type: 'upsertFixtureDef'; fixture: FixtureDefinition }
   | { type: 'deleteFixtureDef'; fixture_id: string }
   | { type: 'addPatch'; item: PatchedFixture }
@@ -195,6 +235,8 @@ export type EngineCommand =
   | { type: 'updatePatchAddress'; id: string; universe: number; address: number }
   | { type: 'loadShow'; show: ShowFile }
   | { type: 'resetDefaultShow' }
+  | { type: 'resetBlankShow' }
+  | { type: 'refreshLanUrls' }
   | { type: 'rescanDevices' }
   | { type: 'switchDevice'; device_id: string };
 
@@ -206,4 +248,12 @@ export function formatDmxValue(value: number, unit: DisplayUnit): string {
     return `${Math.round((clamped / 255) * 100)}%`;
   }
   return String(clamped);
+}
+
+export function formatTimeMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  const tenths = Math.floor((ms % 1000) / 100);
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${tenths}`;
 }

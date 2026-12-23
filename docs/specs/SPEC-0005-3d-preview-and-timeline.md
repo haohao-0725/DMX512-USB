@@ -1,7 +1,7 @@
 ---
 id: SPEC-0005
 title: 簡易 3D 舞台預覽、Cue List 與時間碼 Timeline
-status: in-progress
+status: done
 phase: 4
 created: 2026-12-23
 updated: 2026-12-23

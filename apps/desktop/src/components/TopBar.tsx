@@ -1,4 +1,5 @@
 import {
+  Box,
   Clock3,
   Grid3x3,
   Radio,
@@ -10,7 +11,7 @@ import {
 import { Fader } from './Fader';
 import type { ConsoleSnapshot, DisplayUnit } from '../types';
 
-export type DesktopTab = 'live' | 'timeline' | 'channels' | 'patch' | 'show';
+export type DesktopTab = 'live' | 'timeline' | 'stage' | 'channels' | 'patch' | 'show';
 
 interface TopBarProps {
   isRemote: boolean;
@@ -27,6 +28,7 @@ interface TopBarProps {
 const DESKTOP_TABS: { id: DesktopTab; label: string; icon: typeof SlidersVertical }[] = [
   { id: 'live', label: '現場控制', icon: SlidersVertical },
   { id: 'timeline', label: '時間碼與 3D', icon: Clock3 },
+  { id: 'stage', label: '3D 場景', icon: Box },
   { id: 'channels', label: '通道覆蓋', icon: Grid3x3 },
   { id: 'patch', label: '燈庫與 Patch', icon: TableProperties },
   { id: 'show', label: '場次與連線', icon: Radio },

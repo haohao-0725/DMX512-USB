@@ -4,8 +4,11 @@ interface FixturePreviewStripProps {
   patch: PatchedFixture[];
   library: FixtureDefinition[];
   channels: number[];
-  selectedFixtureId: string | null;
-  onSelectFixture: (id: string) => void;
+  selectedFixtureIds: string[];
+  multiSelectMode: boolean;
+  onToggleMultiMode: () => void;
+  onSelectFixture: (id: string, additive: boolean) => void;
+  onSetSelection: (ids: string[]) => void;
 }
 
 const COLOR_WHEEL_HEX: { max: number; hex: string }[] = [
@@ -23,16 +26,20 @@ function slotAt(channels: number[], address: number, offset: number): number {
 }
 
 /**
- * The console's main visual moment: each patched fixture reflects its live DMX output value.
+ * Main visual moment of the console: live fixture output strip with multi-select support.
  */
 export function FixturePreviewStrip({
   patch,
   library,
   channels,
-  selectedFixtureId,
+  selectedFixtureIds,
+  multiSelectMode,
+  onToggleMultiMode,
   onSelectFixture,
+  onSetSelection,
 }: FixturePreviewStripProps) {
   const defMap = new Map(library.map((d) => [d.id, d]));
+  const selectedSet = new Set(selectedFixtureIds);
 
   const washes = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'wash');
   const pars = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'par');
@@ -41,16 +48,20 @@ export function FixturePreviewStrip({
     return cat !== 'wash' && cat !== 'par';
   });
 
+  const handleClick = (id: string, e: React.MouseEvent) => {
+    onSelectFixture(id, multiSelectMode || e.ctrlKey || e.metaKey || e.shiftKey);
+  };
+
   const renderWash = (p: PatchedFixture) => {
     const dim = slotAt(channels, p.address, 1);
     const strobe = slotAt(channels, p.address, 2);
     const alpha = dim / 255;
-    const selected = selectedFixtureId === p.id;
+    const selected = selectedSet.has(p.id);
     return (
       <button
         key={p.id}
         type="button"
-        onClick={() => onSelectFixture(p.id)}
+        onClick={(e) => handleClick(p.id, e)}
         className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[68px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
@@ -72,9 +83,7 @@ export function FixturePreviewStrip({
         <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
           {p.name}
         </div>
-        <span className="font-mono-num text-[11px] text-[#85858b]">
-          {p.address}
-        </span>
+        <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
     );
   };
@@ -85,14 +94,14 @@ export function FixturePreviewStrip({
     const g = slotAt(channels, p.address, 3);
     const b = slotAt(channels, p.address, 4);
     const w = slotAt(channels, p.address, 5);
-    const selected = selectedFixtureId === p.id;
+    const selected = selectedSet.has(p.id);
     const discrete = defMap.get(p.fixtureId)?.emitterType === 'discrete-rgbw';
 
     return (
       <button
         key={p.id}
         type="button"
-        onClick={() => onSelectFixture(p.id)}
+        onClick={(e) => handleClick(p.id, e)}
         className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[78px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
@@ -115,7 +124,9 @@ export function FixturePreviewStrip({
             />
             <span
               className="h-3 w-3 rounded-full border border-[rgba(255,255,255,0.12)]"
-              style={{ backgroundColor: `rgba(245, 245, 238, ${Math.max(0.08, (w / 255) * dim)})` }}
+              style={{
+                backgroundColor: `rgba(245, 245, 238, ${Math.max(0.08, (w / 255) * dim)})`,
+              }}
             />
           </div>
         ) : (
@@ -129,9 +140,7 @@ export function FixturePreviewStrip({
         <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
           {p.name}
         </div>
-        <span className="font-mono-num text-[11px] text-[#85858b]">
-          {p.address}
-        </span>
+        <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
     );
   };
@@ -141,16 +150,18 @@ export function FixturePreviewStrip({
     const isMoving = def?.category === 'moving-head';
     const pan = isMoving ? slotAt(channels, p.address, 1) / 255 : 0.5;
     const tilt = isMoving ? slotAt(channels, p.address, 3) / 255 : 0.5;
-    const dim = isMoving ? slotAt(channels, p.address, 6) / 255 : slotAt(channels, p.address, 1) / 255;
+    const dim = isMoving
+      ? slotAt(channels, p.address, 6) / 255
+      : slotAt(channels, p.address, 1) / 255;
     const colorRaw = isMoving ? slotAt(channels, p.address, 8) : 0;
     const wheel = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? '#e8e6e0';
-    const selected = selectedFixtureId === p.id;
+    const selected = selectedSet.has(p.id);
 
     return (
       <button
         key={p.id}
         type="button"
-        onClick={() => onSelectFixture(p.id)}
+        onClick={(e) => handleClick(p.id, e)}
         className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[92px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
@@ -173,9 +184,7 @@ export function FixturePreviewStrip({
         <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
           {p.name}
         </div>
-        <span className="font-mono-num text-[11px] text-[#85858b]">
-          {p.address}
-        </span>
+        <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
     );
   };
@@ -183,10 +192,61 @@ export function FixturePreviewStrip({
   return (
     <section className="surface-card p-4" aria-label="燈具即時輸出預覽">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h2 className="text-sm font-semibold text-[#ededed]">燈具即時輸出</h2>
-        <span className="font-mono-num text-xs text-[#85858b]">
-          {patch.length} 顆燈具 · 點選燈具以調整細部軌道
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#ededed]">燈具即時輸出</h2>
+          <span className="font-mono-num text-xs text-[#85858b]">
+            已選 {selectedFixtureIds.length} / {patch.length} 顆
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={multiSelectMode}
+            onClick={onToggleMultiMode}
+            className={`h-7 px-2.5 rounded-md border text-xs cursor-pointer transition-colors ${
+              multiSelectMode
+                ? 'bg-[rgba(217,146,46,0.18)] border-[#d9922e] text-[#ededed]'
+                : 'bg-[#232325] border-[rgba(237,237,237,0.08)] text-[#a1a1a6]'
+            }`}
+          >
+            {multiSelectMode ? '複選模式：開' : '複選模式'}
+          </button>
+          {pars.length > 0 ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onSetSelection(pars.map((p) => p.id))}
+                className="h-7 px-2 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.08)] text-xs text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+              >
+                全選彩燈
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetSelection(pars.filter((_, i) => i % 2 === 0).map((p) => p.id))}
+                className="h-7 px-2 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.08)] text-xs text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+              >
+                彩燈單數
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetSelection(pars.filter((_, i) => i % 2 === 1).map((p) => p.id))}
+                className="h-7 px-2 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.08)] text-xs text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+              >
+                彩燈雙數
+              </button>
+            </>
+          ) : null}
+          {washes.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => onSetSelection(washes.map((p) => p.id))}
+              className="h-7 px-2 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.08)] text-xs text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+            >
+              全選面光
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-4">

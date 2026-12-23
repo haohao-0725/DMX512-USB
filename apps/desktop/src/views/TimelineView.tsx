@@ -4,22 +4,28 @@ import {
   Pause,
   Play,
   Plus,
+  Save,
   SkipBack,
   SkipForward,
   Square,
   Trash2,
+  Unlink,
 } from 'lucide-react';
+import type { ConsoleConnection } from '../client';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import {
+  FX_KIND_LABELS,
   formatTimeMs,
   type ConsoleSnapshot,
   type Cue,
   type EngineCommand,
+  type FxKind,
   type TimecodeFps,
 } from '../types';
 
 interface TimelineViewProps {
   snapshot: ConsoleSnapshot;
+  connection: ConsoleConnection;
   onCommand: (cmd: EngineCommand) => void;
 }
 
@@ -30,9 +36,11 @@ const FPS_OPTIONS: { id: TimecodeFps; label: string }[] = [
   { id: 'fps30', label: '30 fps' },
 ];
 
-export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
+type CueMode = 'scene' | 'chase' | 'fx';
+
+export function TimelineView({ snapshot, connection, onCommand }: TimelineViewProps) {
   const { engine } = snapshot;
-  const { show } = engine;
+  const { show, stage } = engine;
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -41,14 +49,19 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
-  // Add Cue form
+  // Add Cue form (static scene / chase loop / parametric dynamic FX)
   const [cueName, setCueName] = useState('新 Cue');
+  const [cueMode, setCueMode] = useState<CueMode>('fx');
   const [cueSceneId, setCueSceneId] = useState(show.scenes[0]?.id ?? '');
-  const [cueTimeSec, setCueTimeSec] = useState(
-    (engine.timelinePositionMs / 1000).toFixed(1),
-  );
-  const [cueFadeMs, setCueFadeMs] = useState(500);
+  const [cueChaseId, setCueChaseId] = useState(show.chases[0]?.id ?? '');
+  const [fxKind, setFxKind] = useState<FxKind>('color_cycle');
+  const [fxSpeedMs, setFxSpeedMs] = useState(2000);
+  const [fxSpread, setFxSpread] = useState(0.7);
+  const [fxStrobeHz, setFxStrobeHz] = useState(6);
+  const [cueTimeSec, setCueTimeSec] = useState((engine.timelinePositionMs / 1000).toFixed(1));
+  const [cueFadeMs, setCueFadeMs] = useState(400);
   const [cueDelayMs, setCueDelayMs] = useState(0);
 
   useEffect(() => {
@@ -57,7 +70,6 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
     };
   }, [audioUrl]);
 
-  // Keep loaded audio element synced with engine play/pause/stop.
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !audioUrl) return;
@@ -65,9 +77,7 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
       if (Math.abs(el.currentTime * 1000 - engine.timelinePositionMs) > 350) {
         el.currentTime = engine.timelinePositionMs / 1000;
       }
-      void el.play().catch(() => {
-        // Ignore browser autoplay rejection when not user-initiated.
-      });
+      void el.play().catch(() => {});
     } else {
       el.pause();
       if (engine.timelinePositionMs === 0) {
@@ -76,7 +86,10 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
     }
   }, [engine.timelinePlaying, engine.timelinePositionMs, audioUrl]);
 
-  // Draw waveform peaks + cue markers onto canvas.
+  // Distinct colors on waveform:
+  // - Playhead: Amber (#d9922e) with top triangle cap
+  // - Active / Jumped Cue: Cyan-Blue (#38bdf8)
+  // - Inactive Cues: Muted light grey
   useEffect(() => {
     const canvas = waveCanvasRef.current;
     if (!canvas) return;
@@ -89,7 +102,6 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
     ctx.fillStyle = '#0f0f10';
     ctx.fillRect(0, 0, w, h);
 
-    // Center baseline
     ctx.strokeStyle = 'rgba(237,237,237,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -97,35 +109,40 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
     ctx.lineTo(w, h / 2);
     ctx.stroke();
 
-    // Waveform bars
     if (peaks.length > 0) {
       const barW = w / peaks.length;
-      ctx.fillStyle = 'rgba(161,161,166,0.45)';
+      ctx.fillStyle = 'rgba(161,161,166,0.42)';
       for (let i = 0; i < peaks.length; i++) {
-        const amp = Math.max(2, peaks[i] * (h * 0.82));
+        const amp = Math.max(2, peaks[i] * (h * 0.72));
         ctx.fillRect(i * barW, (h - amp) / 2, Math.max(1, barW - 1), amp);
       }
     }
 
-    // Cue markers
     const dur = Math.max(1, engine.timelineDurationMs);
+    // Cue markers first (active cue highlighted in distinct cyan-blue #38bdf8)
     for (const cue of show.cues) {
       if (cue.timecodeMs === undefined) continue;
       const x = (cue.timecodeMs / dur) * w;
       const active = engine.activeCueId === cue.id;
-      ctx.strokeStyle = active ? '#d9922e' : 'rgba(232,230,224,0.65)';
-      ctx.lineWidth = active ? 2 : 1;
+      ctx.strokeStyle = active ? '#38bdf8' : 'rgba(232,230,224,0.45)';
+      ctx.lineWidth = active ? 2.5 : 1;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
+      ctx.moveTo(x, 16);
       ctx.lineTo(x, h);
       ctx.stroke();
 
-      ctx.fillStyle = active ? '#d9922e' : '#e8e6e0';
-      ctx.font = '11px Consolas, monospace';
-      ctx.fillText(String(cue.number), Math.min(w - 22, x + 3), 13);
+      const tag = String(cue.number);
+      const tagW = Math.max(18, tag.length * 8 + 8);
+      ctx.fillStyle = active ? '#38bdf8' : '#2c2c30';
+      ctx.fillRect(Math.min(w - tagW, Math.max(0, x - tagW / 2)), 2, tagW, 14);
+      ctx.fillStyle = active ? '#0f0f10' : '#d4d4d8';
+      ctx.font = 'bold 10px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, Math.min(w - tagW / 2, Math.max(tagW / 2, x)), 12.5);
     }
+    ctx.textAlign = 'left';
 
-    // Playhead
+    // Playhead last in bright amber #d9922e with triangular cap
     const px = (engine.timelinePositionMs / dur) * w;
     ctx.strokeStyle = '#d9922e';
     ctx.lineWidth = 2;
@@ -133,6 +150,13 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
     ctx.moveTo(px, 0);
     ctx.lineTo(px, h);
     ctx.stroke();
+    ctx.fillStyle = '#d9922e';
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px, 9);
+    ctx.closePath();
+    ctx.fill();
   }, [peaks, show.cues, engine.timelineDurationMs, engine.timelinePositionMs, engine.activeCueId]);
 
   const handleAudioSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -191,25 +215,48 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
 
   const handleAddCue = (e: React.FormEvent) => {
     e.preventDefault();
-    const sceneId = cueSceneId || show.scenes[0]?.id;
-    if (!sceneId) return;
+    const fallbackScene = show.scenes[0]?.id ?? '';
     const nextNum = show.cues.length + 1;
     const cue: Cue = {
       id: `cue-${Date.now()}`,
       number: nextNum,
       name: cueName.trim() || `Cue ${nextNum}`,
-      sceneId,
+      sceneId: cueMode === 'scene' ? cueSceneId || fallbackScene : fallbackScene,
       timecodeMs: Math.max(0, Math.round(Number(cueTimeSec) * 1000)),
       fadeMs: Math.max(0, Number(cueFadeMs)),
       delayMs: Math.max(0, Number(cueDelayMs)),
+      chaseId: cueMode === 'chase' ? cueChaseId || show.chases[0]?.id : undefined,
+      fx:
+        cueMode === 'fx'
+          ? {
+              kind: fxKind,
+              targetFixtureIds: [],
+              speedMs: Number(fxSpeedMs),
+              phaseSpread: Number(fxSpread),
+              colorA: [255, 110, 0, 20],
+              colorB: [0, 200, 255, 0],
+              intensity: 255,
+              strobeHz: Number(fxStrobeHz),
+            }
+          : undefined,
     };
     onCommand({ type: 'upsertCue', cue });
     setCueName(`新 Cue ${nextNum + 1}`);
   };
 
+  const handleSaveTimeline = async () => {
+    setSaveNotice(null);
+    const res = await connection.saveSplitWithDialog('timeline', 'song.dmxtimeline.json', {
+      name: audioName ?? show.name,
+      audioFileName: audioName ?? undefined,
+    });
+    if (res.ok) setSaveNotice(`已另存燈表：${res.path}`);
+    else if (res.error) setSaveNotice(res.error);
+  };
+
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1600px] mx-auto w-full">
-      {/* Transport & Timecode Bar — GO is the sole tungsten-amber primary button */}
+      {/* Transport & Timecode Bar — GO is the sole amber primary button */}
       <section className="surface-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -256,13 +303,32 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
             type="button"
             onClick={() => onCommand({ type: 'timelineStop' })}
             className="h-10 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+            title="停止播放並釋放燈表與動態效果控制"
           >
             <Square size={14} strokeWidth={1.5} />
-            停止
+            停止並釋放
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onCommand({ type: 'releasePlayback' })}
+            className="h-10 px-3 rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.1)] text-xs text-[#a1a1a6] hover:text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Unlink size={14} strokeWidth={1.5} />
+            釋放目前效果
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleSaveTimeline}
+            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Save size={14} strokeWidth={1.5} />
+            另存燈表
+          </button>
+
           <div className="font-mono-num text-2xl font-medium text-[#ededed] bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] rounded-lg px-3 py-1">
             {engine.timecodeFormatted}
           </div>
@@ -281,71 +347,86 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
               </option>
             ))}
           </select>
-
-          <span className="text-xs text-[#85858b]">
-            來源：{engine.timeSource === 'audio' ? '音檔同步' : '內部時鐘'}
-          </span>
         </div>
       </section>
 
-      {/* Main Split: 3D Stage Preview + Cue List */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(380px,1fr)] gap-4">
+      {saveNotice ? (
+        <div className="rounded-lg bg-[rgba(76,195,138,0.14)] border border-[rgba(76,195,138,0.4)] px-4 py-2 text-xs text-[#ededed]">
+          {saveNotice}
+        </div>
+      ) : null}
+
+      {/* Main Split: 3D Stage Preview + Dynamic Cue List */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(420px,1fr)] gap-4">
         <Stage3DPreview
+          stage={stage}
           patch={show.patch}
           library={show.fixtureLibrary}
           channels={engine.outputChannels}
-          heightClass="h-[380px]"
+          heightClass="h-[400px]"
         />
 
         <section className="surface-card p-4 flex flex-col gap-3 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#ededed]">Cue 燈表</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
             <span className="font-mono-num text-xs text-[#85858b]">
-              {show.cues.length} 個 Cue
+              {engine.activeFx
+                ? `FX 執行中：${FX_KIND_LABELS[engine.activeFx.kind]}`
+                : `${show.cues.length} 個 Cue`}
             </span>
           </div>
 
-          <div className="overflow-y-auto max-h-[260px]">
+          <div className="overflow-y-auto max-h-[250px]">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[rgba(237,237,237,0.08)] text-[#85858b]">
                   <th className="py-1.5 pr-2 font-medium">#</th>
                   <th className="py-1.5 pr-2 font-medium">時間</th>
-                  <th className="py-1.5 pr-2 font-medium">名稱</th>
-                  <th className="py-1.5 pr-2 font-medium">Fade</th>
+                  <th className="py-1.5 pr-2 font-medium">名稱 / 類型</th>
                   <th className="py-1.5 text-right font-medium">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {show.cues.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-[#85858b]">
-                      目前無 Cue。請先建立場景或切換回社團預設場次。
+                    <td colSpan={4} className="py-6 text-center text-[#85858b]">
+                      目前無 Cue。可在下方新增靜態場景、循環輪替或動態 FX。
                     </td>
                   </tr>
                 ) : (
                   show.cues.map((cue) => {
                     const active = engine.activeCueId === cue.id;
+                    const badge = cue.fx
+                      ? FX_KIND_LABELS[cue.fx.kind]
+                      : cue.chaseId
+                        ? 'Chase 輪替'
+                        : '靜態場景';
                     return (
                       <tr
                         key={cue.id}
                         className={`border-b border-[rgba(237,237,237,0.06)] ${
-                          active ? 'bg-[rgba(217,146,46,0.14)]' : 'hover:bg-[#1e1e20]'
+                          active ? 'bg-[rgba(56,189,248,0.14)]' : 'hover:bg-[#1e1e20]'
                         }`}
                       >
                         <td className="py-2 pr-2 font-mono-num text-[#ededed]">{cue.number}</td>
                         <td className="py-2 pr-2 font-mono-num text-[#a1a1a6]">
                           {cue.timecodeMs !== undefined ? formatTimeMs(cue.timecodeMs) : '--'}
                         </td>
-                        <td className="py-2 pr-2 text-[#ededed]">{cue.name}</td>
-                        <td className="py-2 pr-2 font-mono-num text-[#85858b]">
-                          {cue.fadeMs} ms
+                        <td className="py-2 pr-2">
+                          <div className="text-[#ededed]">{cue.name}</div>
+                          <div className="text-[11px] text-[#85858b]">
+                            {badge} · Fade {cue.fadeMs} ms
+                          </div>
                         </td>
                         <td className="py-2 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => onCommand({ type: 'jumpCue', cue_id: cue.id })}
-                            className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[#ededed] hover:bg-[#2f2f32] mr-1 cursor-pointer"
+                            className={`h-7 px-2 rounded border text-xs mr-1 cursor-pointer ${
+                              active
+                                ? 'bg-[#38bdf8] text-[#0f0f10] border-[#38bdf8] font-medium'
+                                : 'bg-[#232325] border-[rgba(237,237,237,0.1)] text-[#ededed]'
+                            }`}
                           >
                             跳轉
                           </button>
@@ -368,24 +449,105 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
 
           <form
             onSubmit={handleAddCue}
-            className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_72px_72px_auto] gap-2 items-end border-t border-[rgba(237,237,237,0.08)] pt-3"
+            className="flex flex-col gap-2 border-t border-[rgba(237,237,237,0.08)] pt-3 text-xs"
           >
-            <label className="flex flex-col gap-1 text-[11px] text-[#a1a1a6]">
-              <span>名稱</span>
+            <div className="grid grid-cols-[1fr_108px_68px_68px] gap-1.5">
               <input
                 value={cueName}
                 onChange={(e) => setCueName(e.target.value)}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-xs text-[#ededed]"
+                placeholder="Cue 名稱"
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
                 required
               />
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] text-[#a1a1a6]">
-              <span>場景</span>
+              <select
+                value={cueMode}
+                onChange={(e) => setCueMode(e.target.value as CueMode)}
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
+              >
+                <option value="fx">動態 FX</option>
+                <option value="chase">Chase 輪替</option>
+                <option value="scene">靜態場景</option>
+              </select>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                value={cueTimeSec}
+                onChange={(e) => setCueTimeSec(e.target.value)}
+                title="觸發秒數"
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+              />
+              <input
+                type="number"
+                step={100}
+                min={0}
+                value={cueFadeMs}
+                onChange={(e) => setCueFadeMs(Number(e.target.value))}
+                title="Fade ms"
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+              />
+            </div>
+
+            {cueMode === 'fx' ? (
+              <div className="grid grid-cols-[1fr_72px_72px_68px] gap-1.5">
+                <select
+                  value={fxKind}
+                  onChange={(e) => setFxKind(e.target.value as FxKind)}
+                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
+                >
+                  {(Object.keys(FX_KIND_LABELS) as FxKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {FX_KIND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step={100}
+                  min={200}
+                  value={fxSpeedMs}
+                  onChange={(e) => setFxSpeedMs(Number(e.target.value))}
+                  title="週期速度 ms"
+                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                />
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0}
+                  max={1}
+                  value={fxSpread}
+                  onChange={(e) => setFxSpread(Number(e.target.value))}
+                  title="波浪相位差 0~1"
+                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                />
+                <input
+                  type="number"
+                  step={0.5}
+                  min={0.5}
+                  max={20}
+                  value={fxStrobeHz}
+                  onChange={(e) => setFxStrobeHz(Number(e.target.value))}
+                  title="爆閃 Hz"
+                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                />
+              </div>
+            ) : cueMode === 'chase' ? (
+              <select
+                value={cueChaseId || show.chases[0]?.id || ''}
+                onChange={(e) => setCueChaseId(e.target.value)}
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
+              >
+                {show.chases.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
               <select
                 value={cueSceneId || show.scenes[0]?.id || ''}
                 onChange={(e) => setCueSceneId(e.target.value)}
-                disabled={show.scenes.length === 0}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-xs text-[#ededed]"
+                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
               >
                 {show.scenes.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -393,48 +555,45 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] text-[#a1a1a6]">
-              <span>秒數</span>
-              <input
-                type="number"
-                step="0.1"
-                min={0}
-                value={cueTimeSec}
-                onChange={(e) => setCueTimeSec(e.target.value)}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-xs font-mono-num text-[#ededed]"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] text-[#a1a1a6]">
-              <span>Fade ms</span>
-              <input
-                type="number"
-                step={100}
-                min={0}
-                value={cueFadeMs}
-                onChange={(e) => setCueFadeMs(Number(e.target.value))}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-xs font-mono-num text-[#ededed]"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={show.scenes.length === 0}
-              className="h-8 px-3 rounded bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center justify-center gap-1 disabled:opacity-40 cursor-pointer"
-            >
-              <Plus size={14} strokeWidth={1.5} />
-              新增
-            </button>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[#85858b]">
+                <span>Delay ms</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={cueDelayMs}
+                  onChange={(e) => setCueDelayMs(Number(e.target.value))}
+                  className="w-16 h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                />
+              </label>
+              <button
+                type="submit"
+                className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus size={14} strokeWidth={1.5} />
+                加入 Cue
+              </button>
+            </div>
           </form>
         </section>
       </div>
 
-      {/* Audio Waveform Timeline */}
+      {/* Audio Waveform Timeline with distinct Playhead (amber) vs Active Cue (cyan) legend */}
       <section className="surface-card p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold text-[#ededed]">音訊波形與 Cue 對位軸</h2>
             <span className="font-mono-num text-xs text-[#85858b]">
               {formatTimeMs(engine.timelinePositionMs)} / {formatTimeMs(engine.timelineDurationMs)}
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#a1a1a6]">
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#d9922e]" /> 時間軸
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#a1a1a6]">
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#38bdf8]" /> 目前 Cue
             </span>
           </div>
 
@@ -460,32 +619,15 @@ export function TimelineView({ snapshot, onCommand }: TimelineViewProps) {
           </div>
         </div>
 
-        {audioNotice ? (
-          <div className="text-xs text-[#a1a1a6]">{audioNotice}</div>
-        ) : null}
+        {audioNotice ? <div className="text-xs text-[#a1a1a6]">{audioNotice}</div> : null}
 
         <canvas
           ref={waveCanvasRef}
           width={1200}
-          height={96}
+          height={104}
           onClick={handleCanvasScrub}
-          className="w-full h-24 rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
+          className="w-full h-26 rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
         />
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#85858b]">
-          <span>點擊波形任一位置即可跳轉時間軸並即時預覽該段燈光；Delay ms 預設 0，外部 LTC/MTC 來源介面已在核心預留。</span>
-          <label className="inline-flex items-center gap-1.5">
-            <span>新 Cue Delay ms</span>
-            <input
-              type="number"
-              min={0}
-              step={100}
-              value={cueDelayMs}
-              onChange={(e) => setCueDelayMs(Number(e.target.value))}
-              className="w-16 h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
-            />
-          </label>
-        </div>
 
         {audioUrl ? <audio ref={audioRef} src={audioUrl} className="hidden" /> : null}
       </section>

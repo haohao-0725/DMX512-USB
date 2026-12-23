@@ -7,6 +7,7 @@ import { FixturesPatchView } from './views/FixturesPatchView';
 import { LiveView } from './views/LiveView';
 import { RemoteView } from './views/RemoteView';
 import { ShowRemoteView } from './views/ShowRemoteView';
+import { StageEditorView } from './views/StageEditorView';
 import { TimelineView } from './views/TimelineView';
 
 function detectInitialRemoteMode(): boolean {
@@ -80,8 +81,18 @@ export default function App() {
           />
         ) : activeTab === 'live' ? (
           <LiveView snapshot={snapshot} unit={unit} onCommand={sendCommand} />
-        ) : activeTab === 'timeline' ? (
-          <TimelineView snapshot={snapshot} onCommand={sendCommand} />
+        ) : activeTab === 'timeline' && connRef.current ? (
+          <TimelineView
+            snapshot={snapshot}
+            connection={connRef.current}
+            onCommand={sendCommand}
+          />
+        ) : activeTab === 'stage' && connRef.current ? (
+          <StageEditorView
+            snapshot={snapshot}
+            connection={connRef.current}
+            onCommand={sendCommand}
+          />
         ) : activeTab === 'channels' ? (
           <ChannelsView snapshot={snapshot} unit={unit} onCommand={sendCommand} />
         ) : activeTab === 'patch' ? (

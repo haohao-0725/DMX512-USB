@@ -256,9 +256,10 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
                   <Fader
                     key={group.id}
                     label={group.name}
-                    sublabel={`${group.fixtureIds.length} 顆`}
+                    sublabel={`${group.fixtureIds.length}顆 · ${group.targetRole}`}
                     value={groupLevels[group.id] ?? 0}
                     actualValue={autoFadeEnabled ? actualVal : undefined}
+                    fillColor={group.colorHex ?? '#d9922e'}
                     unit={unit}
                     heightClass="h-60"
                     widthClass="w-24"

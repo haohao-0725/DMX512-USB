@@ -1,4 +1,4 @@
-import type { ConsoleSnapshot, EngineCommand } from './types';
+import type { ConsoleSnapshot, EngineCommand, ProjectFileEntry } from './types';
 
 interface ServerInfo {
   port: number;
@@ -17,13 +17,32 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
 }
 
+export type SplitFileKind = 'patch' | 'stage' | 'timeline' | 'show';
+
 export interface ConsoleConnection {
   sendCommand: (cmd: EngineCommand) => void;
   sendCommandChecked: (cmd: EngineCommand) => Promise<{ ok: boolean; error?: string }>;
-  exportShowJson: () => Promise<string>;
-  saveShowWithDialog: (defaultName: string) => Promise<{ ok: boolean; path?: string; error?: string }>;
-  loadShowWithDialog: () => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
-  importShowText: (json: string) => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
+  saveSplitWithDialog: (
+    kind: SplitFileKind,
+    defaultName: string,
+    opts?: { name?: string; audioFileName?: string },
+  ) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  loadProjectFileWithDialog: () => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
+  loadProjectFileByPath: (
+    path: string,
+  ) => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
+  pickAndListFolder: () => Promise<{
+    ok: boolean;
+    dirPath?: string;
+    files?: ProjectFileEntry[];
+    error?: string;
+  }>;
+  listFolder: (
+    dirPath: string,
+  ) => Promise<{ ok: boolean; files?: ProjectFileEntry[]; error?: string }>;
+  importAnyText: (
+    json: string,
+  ) => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
   close: () => void;
 }
 
@@ -132,9 +151,7 @@ export function createConsoleConnection(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cmd),
-    }).catch(() => {
-      // Connection banner handles offline notification.
-    });
+    }).catch(() => {});
   };
 
   const sendCommandChecked = async (
@@ -157,32 +174,32 @@ export function createConsoleConnection(
     }
   };
 
-  const exportShowJson = async (): Promise<string> => {
-    if (isTauriRuntime()) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      return invoke<string>('export_show_json');
-    }
-    const res = await fetch(`${apiBase}/api/show/export`);
-    if (!res.ok) throw new Error('匯出場次失敗');
-    return res.text();
-  };
-
-  const saveShowWithDialog = async (
+  const saveSplitWithDialog = async (
+    kind: SplitFileKind,
     defaultName: string,
+    opts?: { name?: string; audioFileName?: string },
   ): Promise<{ ok: boolean; path?: string; error?: string }> => {
     try {
-      const json = await exportShowJson();
+      let json: string;
       if (isTauriRuntime()) {
-        const { save } = await import('@tauri-apps/plugin-dialog');
         const { invoke } = await import('@tauri-apps/api/core');
+        json = await invoke<string>('export_split_json', {
+          kind,
+          name: opts?.name ?? null,
+          audioFileName: opts?.audioFileName ?? null,
+        });
+        const { save } = await import('@tauri-apps/plugin-dialog');
         const path = await save({
           defaultPath: defaultName,
-          filters: [{ name: 'DMX Show JSON', extensions: ['json'] }],
+          filters: [{ name: 'DMX JSON', extensions: ['json'] }],
         });
         if (!path) return { ok: false };
         await invoke('save_show_file', { path, json });
         return { ok: true, path };
       }
+      const res = await fetch(`${apiBase}/api/export/${kind}`);
+      if (!res.ok) throw new Error('匯出檔案失敗');
+      json = await res.text();
       const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -196,18 +213,18 @@ export function createConsoleConnection(
     }
   };
 
-  const importShowText = async (
+  const importAnyText = async (
     json: string,
   ): Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }> => {
     try {
-      const res = await fetch(`${apiBase}/api/show/import`, {
+      const res = await fetch(`${apiBase}/api/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: json,
       });
       const body = await res.json();
       if (!res.ok) {
-        return { ok: false, error: body.error ?? '場次檔案驗證失敗' };
+        return { ok: false, error: body.error ?? '檔案格式驗證失敗' };
       }
       const snap = body as ConsoleSnapshot;
       callbacks.onSnapshot(snap);
@@ -217,7 +234,20 @@ export function createConsoleConnection(
     }
   };
 
-  const loadShowWithDialog = async (): Promise<{
+  const loadProjectFileByPath = async (
+    path: string,
+  ): Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }> => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const snap = await invoke<ConsoleSnapshot>('load_project_file', { path });
+      callbacks.onSnapshot(snap);
+      return { ok: true, snapshot: snap };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const loadProjectFileWithDialog = async (): Promise<{
     ok: boolean;
     error?: string;
     snapshot?: ConsoleSnapshot;
@@ -225,17 +255,50 @@ export function createConsoleConnection(
     try {
       if (isTauriRuntime()) {
         const { open } = await import('@tauri-apps/plugin-dialog');
-        const { invoke } = await import('@tauri-apps/api/core');
         const path = await open({
           multiple: false,
-          filters: [{ name: 'DMX Show JSON', extensions: ['json'] }],
+          filters: [{ name: 'DMX JSON Files', extensions: ['json'] }],
         });
         if (!path || Array.isArray(path)) return { ok: false };
-        const snap = await invoke<ConsoleSnapshot>('load_show_file', { path });
-        callbacks.onSnapshot(snap);
-        return { ok: true, snapshot: snap };
+        return loadProjectFileByPath(path);
       }
       return { ok: false, error: '請使用瀏覽器檔案選擇器' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const listFolder = async (
+    dirPath: string,
+  ): Promise<{ ok: boolean; files?: ProjectFileEntry[]; error?: string }> => {
+    try {
+      if (!isTauriRuntime()) {
+        return { ok: false, error: '資料夾掃描清單僅限桌面版使用' };
+      }
+      const { invoke } = await import('@tauri-apps/api/core');
+      const files = await invoke<ProjectFileEntry[]>('list_project_files', { dirPath });
+      return { ok: true, files };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const pickAndListFolder = async (): Promise<{
+    ok: boolean;
+    dirPath?: string;
+    files?: ProjectFileEntry[];
+    error?: string;
+  }> => {
+    try {
+      if (!isTauriRuntime()) {
+        return { ok: false, error: '資料夾選擇僅限桌面版使用' };
+      }
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const dirPath = await open({ directory: true, multiple: false });
+      if (!dirPath || Array.isArray(dirPath)) return { ok: false };
+      const res = await listFolder(dirPath);
+      if (!res.ok) return { ok: false, error: res.error };
+      return { ok: true, dirPath, files: res.files };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -244,10 +307,12 @@ export function createConsoleConnection(
   return {
     sendCommand,
     sendCommandChecked,
-    exportShowJson,
-    saveShowWithDialog,
-    loadShowWithDialog,
-    importShowText,
+    saveSplitWithDialog,
+    loadProjectFileWithDialog,
+    loadProjectFileByPath,
+    pickAndListFolder,
+    listFolder,
+    importAnyText,
     close: () => {
       disposed = true;
       window.clearTimeout(retryTimer);

@@ -2,7 +2,7 @@
 
 更新：2026-12-22。已透過靜態反組譯原廠 `Easy lighting control/USB-DMX.dll` 與 `Software/Martin Lightjockey/MartinUSB.dll` 揭開完整協定（詳見 [研究紀錄](../../docs/research/2026-12-22-cyl6602-phase0-analysis.md)）。
 
-**狀態**：已於 2026-12-22 綁定 `WinUSB` 後完成 **USB 層實機驗證**（見 [研究紀錄](../../docs/research/2026-12-22-cyl6602-phase0-analysis.md)）；**DMX 線路實際波形與 `OUT1`/`OUT2` 鏡像尚待邏輯分析儀或接燈驗證**。
+**狀態**：已於 2026-12-22–23 完成 **USB 層與 nanoDLA 線路層閉環驗證**（見 [2026-12-22](../../docs/research/2026-12-22-cyl6602-phase0-analysis.md) 與 [2026-12-23](../../docs/research/2026-12-23-nanodla-dmx-verification.md)）。僅剩確認 `D0`/`D1` 夾孔極性與實燈測試。
 
 ## 結論：不是標準 uDMX，而是客製握手 + XOR 混淆版
 
@@ -44,7 +44,9 @@
 `rand_byte` 為 1 byte（0–255），後續送 DMX 資料時會用它對 `bRequest` 做 XOR。
 實作時建議避開會讓 `rand_byte ^ 0x02 == 0xF8` 的值（即 `rand_byte = 0xFA`），以防韌體殘留任何 uDMX bootloader 指令。
 
-## 2. 傳送 DMX 資料（SetChannelRange）`[已驗證（USB 層實機；線路波形待驗）]`
+## 2. 傳送 DMX 資料（SetChannelRange / SetSingleChannel）`[已驗證（實機 + nanoDLA 線路解碼）]`
+
+### 2a. SetChannelRange（`rand_byte ^ 0x02`）
 
 | 參數 | 值 |
 | --- | --- |
@@ -60,8 +62,25 @@
 
 - `USB-DMX.dll` 只在 512 bytes buffer 有變化時才送出（每 5 ms 檢查一次）；並會修剪尾端的 `0`（若最後一個非零位置 > 500 則送滿 512 bytes）。
 - 我們自己寫 driver 時，除了變動送出之外，也應在實機測試是否需要週期性重送（理論上 AVR 韌體會自行持續刷新 DMX 線路）。
-- `MartinUSB.dll` 中另有一段使用 `wIndex = start_index` 的區段更新，**待實機驗證韌體是否支援任意 `wIndex`**。
-- 原廠兩個 DLL 皆沒有提供「設定單一 channel（`0x01`）」或「選擇 OUT1 / OUT2」的命令。
+- `MartinUSB.dll` 與 **nanoDLA 閉環實測**皆確認支援 **`wIndex > 0` 區段寫入**（實測 `start_index=4, count=4` 僅更新 ch5–8）。
+- 握手後送錯誤 `bRequest`（例如 `0x02`）不會 STALL，但**韌體會忽略、不改寫 DMX 輸出**。
+- 無 USB 流量時，AVR 韌體會自主以 **`44.04 fps`** 持續輸出最後一幀。
+
+### 2b. SetSingleChannel（`rand_byte ^ 0x01`）`[已驗證（實機 + nanoDLA 線路解碼）]`
+
+原廠 DLL 未使用此命令，但韌體**保留了 uDMX 的單通道寫入**（同樣經過 `rand_byte` XOR）：
+
+| 參數 | 值 |
+| --- | --- |
+| `bmRequestType` | `0x40`（Vendor、Device、OUT） |
+| `bRequest` | **`rand_byte ^ 0x01`** |
+| `wValue` | `value`（0–255） |
+| `wIndex` | `channel_index`（0–511） |
+| `wLength` | `0`（無 data stage） |
+
+實測送出 `wValue=77, wIndex=0` 成功只將 `ch1` 由 `255` 改為 `77`。
+
+- 本機無「選擇 OUT1 / OUT2」的命令；兩口為同一 universe 的同步鏡像。
 
 ## 3. 實測傳輸效能（WinUSB，`tools/usb-probe/probe.py`）`[已驗證]`
 
@@ -69,8 +88,10 @@
 | --- | --- |
 | 單幀 512 bytes（100 幀連續） | `avg = 19.05 ms`（**`52.49 fps`**），`min = 17.59 ms`、`median = 19.00 ms`、`p95 = 20.05 ms`、`max = 20.68 ms`（零錯誤） |
 | 區段 16 bytes（20 幀平均） | `0.95 ms` |
-| 非 0 `wIndex` 寫入（`start_index=4, count=4`） | USB 層接受（線路資料待邏輯分析儀驗證） |
-| 錯誤 `bRequest`（握手後送 `0x02`） / `rand ^ 0x01` | USB 層未 STALL（是否真的更新 DMX 需以邏輯分析儀確認） |
+| 非 0 `wIndex` 寫入（`start_index=4, count=4`） | `[已驗證]` 線路上僅 ch5–8 更新 |
+| 錯誤 `bRequest`（握手後送 `0x02`） | `[已驗證]` USB 未 STALL，線路輸出保持不變 |
+| `SetSingleChannel`（`rand ^ 0x01`） | `[已驗證]` 線路上單通道成功更新 |
+| DMX512 線路輸出（nanoDLA 12 MHz） | `BREAK ≈ 107 µs`、`MAB ≈ 23.5 µs`、`B2B ≈ 22.71 ms`（**`44.04 fps`**）、`512 slots`、`StartCode = 0x00` |
 
 註：DMX512 完整 512 slot 的線路更新上限約 `44 fps`，因此 **USB 傳輸速度不是瓶頸**。
 
@@ -83,8 +104,9 @@
 
 - [x] 綁定 WinUSB 後以 `winusb.dll` 讀取 `iManufacturer` / `iProduct` / `iSerialNumber`
 - [x] 送出 `0xC0 / bRequest=0x11` 握手並確認 4-byte 回應公式
-- [x] 送出 `0x40 / bRequest=(rand_byte ^ 0x02)`：整幀 512 bytes 與非 0 `wIndex` 區段寫入（USB 層）
+- [x] 送出 `0x40 / bRequest=(rand_byte ^ 0x02)`：整幀 512 bytes 與非 0 `wIndex` 區段寫入
 - [x] 量測單幀 512 bytes 的實際耗時與最大穩定幀率（~19.05 ms / 52.5 fps）
-- [ ] 用邏輯分析儀或燈具確認 DMX 輸出值、非 0 `wIndex` 與錯誤 `bRequest` 的實際線路行為
-- [ ] 確認 `OUT1` / `OUT2` 鏡像關係與送資料時的紅燈反應
-- [ ] （選測）量測 DMX BREAK / MAB / 線路幀率
+- [x] 用 nanoDLA 確認 DMX 輸出值、非 0 `wIndex`、`SetSingleChannel` 與錯誤 `bRequest` 的實際線路行為
+- [x] 確認 `OUT1` / `OUT2` 為同步鏡像、DMX `BREAK`/`MAB`/`44.04 fps`
+- [ ] 確認本次 nanoDLA `D0`/`D1` 夾的是 `XLR 2` 還是 `XLR 3`（反相極性複核）與紅燈亮滅條件
+- [ ] （選測）以示波器確認 `~417 ns` 轉態毛刺與接燈實測

@@ -15,3 +15,4 @@
 - 靜態反組譯 `USB-DMX.dll` / `MartinUSB.dll`，解出 `0x11` 握手與 `rand_byte ^ 0x02` DMX 傳送協定
 - 將本機原廠光碟 `origin_data_ref/` 加入 `.gitignore` 並建立索引
 - 新增 `tools/usb-probe/`（純 Python + 原生 WinUSB），實測通過 `Sun-light` 字串、`0x11` 握手與 512-byte 連續傳輸（`52.5 fps`）
+- 新增 `tools/dmx-capture/`（搭配 nanoDLA / `sigrok-cli`）完成 DMX512 閉環驗證：`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots 精準吻合、`OUT1`/`OUT2` 同步鏡像，並發現韌體支援 `rand^0x01` 單通道寫入

@@ -1,7 +1,7 @@
 use dmx_core::{
     Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement, PatchFile,
     PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
-    TimelineFile, UniverseId,
+    TimelineFile, TimelineScope, UniverseId,
 };
 use dmx_driver_api::{DeviceInfo, OutputStatus};
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,9 @@ pub enum EngineCommand {
     SetTimelineAudio {
         audio_file_name: Option<String>,
         waveform_peaks: Vec<f32>,
+    },
+    SetTimelineScope {
+        scope: TimelineScope,
     },
     ApplyStagePreset {
         preset: String,

@@ -7,7 +7,7 @@ interface FixturePreviewStripProps {
   selectedFixtureIds: string[];
   multiSelectMode: boolean;
   onToggleMultiMode: () => void;
-  onSelectFixture: (id: string, additive: boolean) => void;
+  onSelectFixture: (id: string, mode: 'single' | 'toggle' | 'range', orderedIds: string[]) => void;
   onSetSelection: (ids: string[]) => void;
 }
 
@@ -48,8 +48,16 @@ export function FixturePreviewStrip({
     return cat !== 'wash' && cat !== 'par';
   });
 
+  const orderedIds = [...washes, ...pars, ...others].map((p) => p.id);
+
   const handleClick = (id: string, e: React.MouseEvent) => {
-    onSelectFixture(id, multiSelectMode || e.ctrlKey || e.metaKey || e.shiftKey);
+    if (e.shiftKey) {
+      onSelectFixture(id, 'range', orderedIds);
+    } else if (multiSelectMode || e.ctrlKey || e.metaKey) {
+      onSelectFixture(id, 'toggle', orderedIds);
+    } else {
+      onSelectFixture(id, 'single', orderedIds);
+    }
   };
 
   const renderWash = (p: PatchedFixture) => {

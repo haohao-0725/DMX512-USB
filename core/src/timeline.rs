@@ -37,6 +37,48 @@ impl TimecodeFps {
     }
 }
 
+/// Controls which fixture categories are driven by timeline cues and FX.
+/// Unchecked categories remain completely free for live manual control during playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineScope {
+    #[serde(default = "default_true")]
+    pub wash: bool,
+    #[serde(default = "default_true")]
+    pub par: bool,
+    #[serde(default = "default_true")]
+    pub moving_head: bool,
+    #[serde(default = "default_true")]
+    pub other: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+impl Default for TimelineScope {
+    fn default() -> Self {
+        Self {
+            wash: true,
+            par: true,
+            moving_head: true,
+            other: true,
+        }
+    }
+}
+
+impl TimelineScope {
+    pub const fn allows_category(self, category: crate::fixture::FixtureCategory) -> bool {
+        use crate::fixture::FixtureCategory;
+        match category {
+            FixtureCategory::Wash => self.wash,
+            FixtureCategory::Par => self.par,
+            FixtureCategory::MovingHead => self.moving_head,
+            FixtureCategory::Strobe | FixtureCategory::Dimmer | FixtureCategory::Other => self.other,
+        }
+    }
+}
+
 /// Abstract time source feeding the playback engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -2,11 +2,13 @@
 
 use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 use crate::files::{PatchFile, TimelineFile};
-use crate::fixture::{ChannelRole, FixtureDefinition};
+use crate::fixture::{ChannelRole, FixtureCategory, FixtureDefinition};
 use crate::merger::{Fade, MergeLayer, MergeMode, Merger};
 use crate::show::{FixtureGroup, PatchedFixture, Scene, SceneValue, ShowFile};
 use crate::stage::{FixturePlacement, StageLayout, StageSupport};
-use crate::timeline::{evaluate_fx, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps};
+use crate::timeline::{
+    evaluate_fx, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps, TimelineScope,
+};
 use crate::universe::Universe;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +33,7 @@ pub struct EngineSnapshot {
     pub timecode_fps: TimecodeFps,
     pub timecode_formatted: String,
     pub time_source: TimeSource,
+    pub timeline_scope: TimelineScope,
     pub group_levels: BTreeMap<String, u8>,
     pub output_channels: Vec<u8>,
     pub manual_targets: BTreeMap<u16, u8>,
@@ -76,6 +79,7 @@ pub struct EngineState {
     timeline_position_ms: u64,
     timeline_last_wall_ms: Option<u64>,
     time_source: TimeSource,
+    timeline_scope: TimelineScope,
     current_frame: Universe,
 }
 
@@ -112,6 +116,7 @@ impl EngineState {
             timeline_position_ms: 0,
             timeline_last_wall_ms: None,
             time_source: TimeSource::Internal,
+            timeline_scope: TimelineScope::default(),
             current_frame: Universe::blackout(),
         };
         state.rebuild_merger_rules();
@@ -190,7 +195,9 @@ impl EngineState {
         name: Option<String>,
         audio_file_name: Option<String>,
     ) -> TimelineFile {
-        TimelineFile::from_show(&self.show, name, audio_file_name)
+        let mut file = TimelineFile::from_show(&self.show, name, audio_file_name);
+        file.scope = self.timeline_scope;
+        file
     }
 
     pub fn load_timeline_file(&mut self, file: TimelineFile) -> Result<(), CoreError> {
@@ -204,9 +211,68 @@ impl EngineState {
         self.show.timecode_fps = file.timecode_fps;
         self.show.audio_file_name = file.audio_file_name;
         self.show.waveform_peaks = file.waveform_peaks;
+        self.timeline_scope = file.scope;
         self.show.sort_cues();
         self.recompute_frame();
         Ok(())
+    }
+
+    fn fixture_category(&self, fixture_id: &str) -> FixtureCategory {
+        self.show
+            .find_patched(fixture_id)
+            .and_then(|p| self.show.find_fixture_def(&p.fixture_id))
+            .map_or(FixtureCategory::Other, |d| d.category)
+    }
+
+    fn fixture_in_scope(&self, fixture_id: &str) -> bool {
+        self.timeline_scope
+            .allows_category(self.fixture_category(fixture_id))
+    }
+
+    fn clear_layer_outside_scope(&mut self) {
+        let scoped_out: Vec<DmxAddress> = self
+            .show
+            .patch
+            .iter()
+            .filter(|p| !self.fixture_in_scope(&p.id))
+            .flat_map(|p| (1..=p.channel_count).filter_map(|off| p.channel_address(off).ok()))
+            .collect();
+        for addr in scoped_out {
+            self.playback.clear_channel(addr);
+            self.fx_layer.clear_channel(addr);
+            self.active_fades.remove(&addr.value());
+        }
+    }
+
+    fn clear_programmer_in_scope(&mut self) {
+        let in_scope: Vec<DmxAddress> = self
+            .show
+            .patch
+            .iter()
+            .filter(|p| self.fixture_in_scope(&p.id))
+            .flat_map(|p| (1..=p.channel_count).filter_map(|off| p.channel_address(off).ok()))
+            .collect();
+        for addr in in_scope {
+            self.programmer.clear_channel(addr);
+            self.programmer_targets[addr.index()] = None;
+            self.programmer_actual[addr.index()] = None;
+        }
+        let groups_to_zero: Vec<String> = self
+            .show
+            .groups
+            .iter()
+            .filter(|g| g.fixture_ids.iter().any(|fid| self.fixture_in_scope(fid)))
+            .map(|g| g.id.clone())
+            .collect();
+        for gid in groups_to_zero {
+            self.group_levels.insert(gid, 0);
+        }
+    }
+
+    pub fn set_timeline_scope(&mut self, scope: TimelineScope) {
+        self.timeline_scope = scope;
+        self.clear_layer_outside_scope();
+        self.recompute_frame();
     }
 
     pub fn set_timeline_audio(
@@ -532,14 +598,45 @@ impl EngineState {
         self.active_fx = None;
         self.fx_layer.clear();
         self.pending_cue = None;
-        self.apply_scene(&scene, now_ms, override_fade_ms.unwrap_or(scene.fade_ms));
+
+        // If this is a zero/blackout scene (`all-off` or empty values), clear BOTH playback and programmer
+        // so wash lights, pars, and moving heads all truly return to 0.
+        if scene.id == "all-off" || (scene.values.is_empty() && scene.raw_values.is_empty()) {
+            self.clear_programmer();
+            self.playback.clear();
+            self.active_fades.clear();
+            self.active_scene_id = Some(scene.id);
+            self.recompute_frame();
+            return Ok(());
+        }
+
+        // Clear stale manual overrides on channels touched by the recalled scene so scene recall takes effect immediately.
+        for sv in &scene.values {
+            if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
+                if let Ok(addr) = patched.channel_address(sv.channel_offset) {
+                    self.programmer.clear_channel(addr);
+                    self.programmer_targets[addr.index()] = None;
+                    self.programmer_actual[addr.index()] = None;
+                }
+            }
+        }
+        for rv in &scene.raw_values {
+            self.programmer.clear_channel(rv.address);
+            self.programmer_targets[rv.address.index()] = None;
+            self.programmer_actual[rv.address.index()] = None;
+        }
+
+        self.apply_scene(&scene, now_ms, override_fade_ms.unwrap_or(scene.fade_ms), false);
         self.active_scene_id = Some(scene.id);
         Ok(())
     }
 
-    fn apply_scene(&mut self, scene: &Scene, now_ms: u64, fade_ms: u64) {
+    fn apply_scene(&mut self, scene: &Scene, now_ms: u64, fade_ms: u64, respect_scope: bool) {
         let mut target = [0u8; UNIVERSE_LEN];
         for sv in &scene.values {
+            if respect_scope && !self.fixture_in_scope(&sv.fixture_id) {
+                continue;
+            }
             if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
                 if let Ok(addr) = patched.channel_address(sv.channel_offset) {
                     target[addr.index()] = sv.value;
@@ -550,9 +647,26 @@ impl EngineState {
             target[rv.address.index()] = rv.value;
         }
 
+        let mut allowed = [true; UNIVERSE_LEN];
+        if respect_scope {
+            for p in &self.show.patch {
+                let in_scope = self.fixture_in_scope(&p.id);
+                if !in_scope {
+                    let start = p.address.index();
+                    let end = (p.end_address() as usize).min(UNIVERSE_LEN);
+                    for flag in &mut allowed[start..end] {
+                        *flag = false;
+                    }
+                }
+            }
+        }
+
         if fade_ms == 0 {
             self.active_fades.clear();
             for (index, &val) in target.iter().enumerate() {
+                if !allowed[index] {
+                    continue;
+                }
                 let addr = DmxAddress::from_index(index).expect("valid index");
                 if val == 0 {
                     self.playback.clear_channel(addr);
@@ -563,6 +677,9 @@ impl EngineState {
         } else {
             self.active_fades.clear();
             for (index, &to) in target.iter().enumerate() {
+                if !allowed[index] {
+                    continue;
+                }
                 let addr = DmxAddress::from_index(index).expect("valid index");
                 let from = self.playback.values[index].unwrap_or(0);
                 if from != to {
@@ -597,7 +714,7 @@ impl EngineState {
         self.chase_step_index = 0;
         self.chase_last_step_ms = now_ms;
         self.chase_interval_override_ms = None;
-        self.apply_scene(&first_scene, now_ms, chase.fade_ms);
+        self.apply_scene(&first_scene, now_ms, chase.fade_ms, false);
         self.active_scene_id = Some(first_scene_id);
         Ok(())
     }
@@ -649,6 +766,8 @@ impl EngineState {
         now_ms: u64,
     ) -> Result<(), CoreError> {
         self.active_cue_id = Some(cue_id);
+        // Yield any stale manual programmer overrides inside the timeline scope so cues take clean control.
+        self.clear_programmer_in_scope();
         if let Some(cid) = chase_id {
             return self.start_chase(&cid, now_ms);
         }
@@ -657,7 +776,7 @@ impl EngineState {
         self.chase_interval_override_ms = None;
 
         if let Some(scene) = self.show.find_scene(&scene_id).cloned() {
-            self.apply_scene(&scene, now_ms, fade_ms);
+            self.apply_scene(&scene, now_ms, fade_ms, true);
             self.active_scene_id = Some(scene.id);
         }
 
@@ -671,6 +790,7 @@ impl EngineState {
                 &mut self.fx_layer,
             );
             self.active_fx = Some((fx_cfg, now_ms));
+            self.clear_layer_outside_scope();
             self.recompute_frame();
         } else {
             self.active_fx = None;
@@ -922,7 +1042,7 @@ impl EngineState {
                         self.chase_step_index = next_step;
                         self.chase_last_step_ms = now_ms;
                         self.active_scene_id = Some(next_scene_id);
-                        self.apply_scene(&scene, now_ms, chase.fade_ms);
+                        self.apply_scene(&scene, now_ms, chase.fade_ms, self.active_cue_id.is_some());
                         dirty = true;
                     }
                 }
@@ -940,6 +1060,7 @@ impl EngineState {
                 &self.show.fixture_library,
                 &mut self.fx_layer,
             );
+            self.clear_layer_outside_scope();
             dirty = true;
         }
 
@@ -1034,6 +1155,7 @@ impl EngineState {
             timecode_fps: self.show.timecode_fps,
             timecode_formatted: format_timecode(self.timeline_position_ms, self.show.timecode_fps),
             time_source: self.time_source,
+            timeline_scope: self.timeline_scope,
             group_levels: self.group_levels.clone(),
             output_channels: self.current_frame.as_bytes().to_vec(),
             manual_targets,
@@ -1110,6 +1232,30 @@ mod tests {
         clock.advance_ms(800);
         engine.tick(clock.now_ms());
         assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
+    }
+
+    #[test]
+    fn recall_all_off_clears_wash_programmer_and_scope_excludes_wash() {
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        // Manually bring up wash lights first.
+        engine.set_group_level("all-wash", 220).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 220);
+
+        // Recalling `all-off` must clear BOTH playback and programmer (wash goes to 0).
+        engine.recall_scene("all-off", clock.now_ms(), None).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 0);
+
+        // Restrict timeline scope to par-only; wash stays manual even during cue-2 (dimmer_pulse on wash).
+        engine.set_timeline_scope(TimelineScope {
+            wash: false,
+            par: true,
+            moving_head: false,
+            other: false,
+        });
+        engine.set_group_level("all-wash", 180).unwrap();
+        engine.timeline_seek(2_000, clock.now_ms());
+        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 180);
     }
 
     #[test]

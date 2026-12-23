@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createConsoleConnection, type ConsoleConnection } from './client';
+import { FloatingPlaybackBar } from './components/FloatingPlaybackBar';
 import { TopBar, type DesktopTab } from './components/TopBar';
 import type { ConsoleSnapshot, DisplayUnit, EngineCommand, ProjectFileEntry } from './types';
 import { ChannelsView } from './views/ChannelsView';
@@ -11,6 +12,25 @@ import { StageEditorView } from './views/StageEditorView';
 import { TimelineView } from './views/TimelineView';
 
 const FOLDER_STORAGE_KEY = 'dmx512usb-project-folder';
+
+export interface AudioOutputSink {
+  deviceId: string;
+  label: string;
+}
+
+export interface SharedAudioState {
+  audioName: string | null;
+  audioUrl: string | null;
+  audioOutputEnabled: boolean;
+  audioDevices: AudioOutputSink[];
+  selectedSinkId: string;
+  audioNotice: string | null;
+  onToggleOutput: () => void;
+  onSelectSink: (sinkId: string) => void;
+  onRefreshDevices: (requestPermission: boolean) => void;
+  onLoadAudioFile: (file: File) => void;
+  onSeekAudio: (positionMs: number) => void;
+}
 
 function detectInitialRemoteMode(): boolean {
   const path = window.location.pathname;
@@ -34,6 +54,19 @@ export default function App() {
   });
   const [folderFiles, setFolderFiles] = useState<ProjectFileEntry[]>([]);
   const connRef = useRef<ConsoleConnection | null>(null);
+  const snapshotRef = useRef<ConsoleSnapshot | null>(null);
+  snapshotRef.current = snapshot;
+
+  // Persistent audio player state lifted to App so switching tabs NEVER kills or loses loaded music.
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [audioName, setAudioName] = useState<string | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioOutputEnabled, setAudioOutputEnabled] = useState(true);
+  const [audioDevices, setAudioDevices] = useState<AudioOutputSink[]>([
+    { deviceId: 'default', label: '系統預設輸出裝置' },
+  ]);
+  const [selectedSinkId, setSelectedSinkId] = useState('default');
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const isRemote = isRemoteRoute || previewRemote;
 
@@ -44,7 +77,6 @@ export default function App() {
     });
     connRef.current = conn;
 
-    // Auto-load remembered project folder listing once on desktop launch.
     if (!isRemoteRoute) {
       try {
         const savedDir = localStorage.getItem(FOLDER_STORAGE_KEY);
@@ -71,6 +103,180 @@ export default function App() {
   const sendChecked = async (cmd: EngineCommand) => {
     if (!connRef.current) return { ok: false, error: '尚未連線到引擎' };
     return connRef.current.sendCommandChecked(cmd);
+  };
+
+  // Global Spacebar play/pause shortcut (desktop only, ignores inputs/buttons).
+  useEffect(() => {
+    if (isRemote) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+        return;
+      }
+      const snap = snapshotRef.current;
+      if (!snap) return;
+      e.preventDefault();
+      sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isRemote]);
+
+  // Revoke object URL only when replaced or entire App unmounts.
+  useEffect(() => {
+    return () => {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
+
+  const refreshAudioOutputs = async (requestPermission = false) => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        setAudioDevices([{ deviceId: 'default', label: '系統預設輸出裝置' }]);
+        return;
+      }
+      if (requestPermission && navigator.mediaDevices.getUserMedia) {
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          for (const track of tempStream.getTracks()) track.stop();
+          setAudioNotice(null);
+        } catch {
+          setAudioNotice(
+            '未授權讀取音訊裝置名稱，WebView2 僅列出系統預設輸出；也可直接於 Windows 聲音設定選擇 EVO4 等預設裝置。',
+          );
+        }
+      }
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const rawOutputs = list.filter((d) => d.kind === 'audiooutput');
+      const hasLabels = rawOutputs.some((d) => Boolean(d.label));
+      const outputs = rawOutputs.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label:
+          d.label ||
+          (d.deviceId === 'default' ? '系統預設輸出裝置' : `音訊輸出介面 ${idx + 1}`),
+      }));
+      setAudioDevices(
+        outputs.length > 0 ? outputs : [{ deviceId: 'default', label: '系統預設輸出裝置' }],
+      );
+      if (!hasLabels && !requestPermission) {
+        setAudioNotice(
+          '瀏覽器預設隱藏音訊介面名稱（如 EVO4）；請點右側重新整理圖示並允許權限，即可列出所有輸出介面。',
+        );
+      }
+    } catch {
+      setAudioDevices([{ deviceId: 'default', label: '系統預設輸出裝置' }]);
+    }
+  };
+
+  useEffect(() => {
+    if (!isRemoteRoute) {
+      void refreshAudioOutputs(false);
+    }
+  }, [isRemoteRoute]);
+
+  // Apply mute state & selected output sink (`setSinkId`) persistently.
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.muted = !audioOutputEnabled;
+    if (selectedSinkId && typeof el.setSinkId === 'function') {
+      void el.setSinkId(selectedSinkId).catch(() => {
+        setAudioNotice('此音訊輸出介面暫時無法切換，將改用系統預設輸出。');
+      });
+    }
+  }, [audioOutputEnabled, selectedSinkId, audioUrl]);
+
+  // Keep `<audio>` strictly synced with engine play/pause/stop/position.
+  const timelinePlaying = snapshot?.engine.timelinePlaying ?? false;
+  const timelinePosMs = snapshot?.engine.timelinePositionMs ?? 0;
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !audioUrl) return;
+    if (timelinePlaying) {
+      if (Math.abs(el.currentTime * 1000 - timelinePosMs) > 400) {
+        el.currentTime = timelinePosMs / 1000;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
+    } else {
+      if (!el.paused) el.pause();
+      if (timelinePosMs === 0 && el.currentTime > 0.05) {
+        el.currentTime = 0;
+      }
+    }
+  }, [timelinePlaying, timelinePosMs, audioUrl]);
+
+  const handleLoadAudioFile = async (file: File) => {
+    setAudioNotice(null);
+    const nextUrl = URL.createObjectURL(file);
+    setAudioUrl(nextUrl);
+    setAudioName(file.name);
+    sendCommand({ type: 'setTimeSource', source: 'audio' });
+
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const ctx = new AudioContext();
+      const decoded = await ctx.decodeAudioData(arrayBuf);
+      const raw = decoded.getChannelData(0);
+      const buckets = 280;
+      const step = Math.max(1, Math.floor(raw.length / buckets));
+      const rawPeaks: number[] = [];
+      let maxPeak = 0.001;
+      for (let i = 0; i < buckets; i++) {
+        let peak = 0;
+        const start = i * step;
+        const end = Math.min(raw.length, start + step);
+        for (let j = start; j < end; j++) {
+          const abs = Math.abs(raw[j]);
+          if (abs > peak) peak = abs;
+        }
+        if (peak > maxPeak) maxPeak = peak;
+        rawPeaks.push(peak);
+      }
+      const normalized = rawPeaks.map((p) => Number((p / maxPeak).toFixed(3)));
+      sendCommand({
+        type: 'setTimelineAudio',
+        audio_file_name: file.name,
+        waveform_peaks: normalized,
+      });
+      sendCommand({
+        type: 'setTimelineDuration',
+        duration_ms: Math.round(decoded.duration * 1000),
+      });
+      await ctx.close();
+      setAudioNotice('已將音訊波形嵌入目前燈表，另存燈表時會一併寫入 .dmxtimeline.json。');
+    } catch {
+      sendCommand({
+        type: 'setTimelineAudio',
+        audio_file_name: file.name,
+        waveform_peaks: [],
+      });
+      setAudioNotice('此音檔格式無法解碼波形，仍可使用時間軸與音檔播放對位。');
+    }
+  };
+
+  const handleSeekAudio = (posMs: number) => {
+    sendCommand({ type: 'timelineSeek', position_ms: posMs });
+    if (audioRef.current && audioUrl) {
+      audioRef.current.currentTime = posMs / 1000;
+    }
+  };
+
+  const sharedAudio: SharedAudioState = {
+    audioName,
+    audioUrl,
+    audioOutputEnabled,
+    audioDevices,
+    selectedSinkId,
+    audioNotice,
+    onToggleOutput: () => setAudioOutputEnabled((v) => !v),
+    onSelectSink: setSelectedSinkId,
+    onRefreshDevices: (req) => void refreshAudioOutputs(req),
+    onLoadAudioFile: (file) => void handleLoadAudioFile(file),
+    onSeekAudio: handleSeekAudio,
   };
 
   const handlePickFolder = async () => {
@@ -117,7 +323,7 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 overflow-y-auto">
+      <main className="flex-1 overflow-y-auto pb-24">
         {!snapshot ? (
           <div className="flex items-center justify-center h-[60vh] text-sm text-[#85858b]">
             正在連線至 DMX512-USB 引擎……
@@ -136,6 +342,7 @@ export default function App() {
             snapshot={snapshot}
             connection={connRef.current}
             onCommand={sendCommand}
+            audio={sharedAudio}
             folderPath={folderPath}
             folderFiles={folderFiles}
             onPickFolder={() => void handlePickFolder()}
@@ -166,6 +373,18 @@ export default function App() {
           />
         ) : null}
       </main>
+
+      {/* Persistent floating playback bar shown whenever timeline is active */}
+      {!isRemote && snapshot ? (
+        <FloatingPlaybackBar
+          snapshot={snapshot}
+          onCommand={sendCommand}
+          onScrub={handleSeekAudio}
+        />
+      ) : null}
+
+      {/* Persistent hidden audio element so switching tabs never interrupts sound */}
+      {audioUrl ? <audio ref={audioRef} src={audioUrl} className="hidden" /> : null}
     </div>
   );
 }

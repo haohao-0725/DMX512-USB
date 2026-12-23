@@ -31,5 +31,7 @@ pub use show::{
 pub use stage::{
     FixturePlacement, StageLayout, StageSupport, SupportKind, STAGE_FILE_KIND, STAGE_SCHEMA_VERSION,
 };
-pub use timeline::{evaluate_fx, format_timecode, Cue, FxConfig, FxKind, TimeSource, TimecodeFps};
+pub use timeline::{
+    evaluate_fx, format_timecode, Cue, FxConfig, FxKind, TimeSource, TimecodeFps, TimelineScope,
+};
 pub use universe::Universe;

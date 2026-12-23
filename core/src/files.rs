@@ -6,7 +6,7 @@
 use crate::address::CoreError;
 use crate::fixture::FixtureDefinition;
 use crate::show::{Chase, FixtureGroup, PatchedFixture, Scene, ShowFile, SHOW_SCHEMA_VERSION};
-use crate::timeline::{Cue, TimecodeFps};
+use crate::timeline::{Cue, TimecodeFps, TimelineScope};
 use serde::{Deserialize, Serialize};
 
 pub const PATCH_FILE_KIND: &str = "dmx-patch";
@@ -94,6 +94,8 @@ pub struct TimelineFile {
     pub waveform_peaks: Vec<f32>,
     pub duration_ms: u64,
     pub timecode_fps: TimecodeFps,
+    #[serde(default)]
+    pub scope: TimelineScope,
     pub cues: Vec<Cue>,
 }
 
@@ -107,6 +109,7 @@ impl TimelineFile {
             waveform_peaks: show.waveform_peaks.clone(),
             duration_ms: show.timeline_duration_ms,
             timecode_fps: show.timecode_fps,
+            scope: TimelineScope::default(),
             cues: show.cues.clone(),
         }
     }

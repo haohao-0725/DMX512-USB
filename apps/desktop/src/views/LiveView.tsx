@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Box, Camera, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
@@ -56,6 +56,9 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const [selectedFixtureIds, setSelectedFixtureIds] = useState<string[]>(() =>
     show.patch[8] ? [show.patch[8].id] : show.patch[0] ? [show.patch[0].id] : [],
   );
+  const anchorFixtureRef = useRef<string | null>(
+    show.patch[8]?.id ?? show.patch[0]?.id ?? null,
+  );
 
   // Custom group editor state
   const [showGroupEditor, setShowGroupEditor] = useState(false);
@@ -70,11 +73,45 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const [sceneColor, setSceneColor] = useState('#d9922e');
   const [sceneFadeMs, setSceneFadeMs] = useState(0);
 
-  const handleSelectFixture = (id: string, additive: boolean) => {
-    setSelectedFixtureIds((prev) => {
-      if (!additive) return [id];
-      return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-    });
+  const handleSelectFixture = (
+    id: string,
+    mode: 'single' | 'toggle' | 'range',
+    orderedIds: string[],
+  ) => {
+    if (mode === 'range' && anchorFixtureRef.current) {
+      const startIdx = orderedIds.indexOf(anchorFixtureRef.current);
+      const endIdx = orderedIds.indexOf(id);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        setSelectedFixtureIds(orderedIds.slice(lo, hi + 1));
+        return;
+      }
+    }
+    if (mode === 'toggle') {
+      anchorFixtureRef.current = id;
+      setSelectedFixtureIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+      );
+      return;
+    }
+    anchorFixtureRef.current = id;
+    setSelectedFixtureIds([id]);
+  };
+
+  const timelineLocked = engine.timelinePlaying;
+  const scope = engine.timelineScope;
+  const isCategoryLocked = (cat?: string) => {
+    if (!timelineLocked) return false;
+    if (cat === 'wash') return scope.wash;
+    if (cat === 'par') return scope.par;
+    if (cat === 'moving-head') return scope.movingHead;
+    return scope.other;
+  };
+  const isFixtureLocked = (fixtureId: string) => {
+    if (!timelineLocked) return false;
+    const patched = show.patch.find((p) => p.id === fixtureId);
+    const def = patched ? show.fixtureLibrary.find((f) => f.id === patched.fixtureId) : undefined;
+    return isCategoryLocked(def?.category);
   };
 
   const activeSelected = selectedFixtureIds.filter((id) => show.patch.some((p) => p.id === id));
@@ -97,6 +134,23 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
     ? show.chases.find((c) => c.id === engine.activeChaseId)
     : undefined;
   const chaseInterval = engine.chaseIntervalMs ?? activeChase?.intervalMs ?? 800;
+
+  // Detect closed Beam shutter so the operator immediately knows why Dimmer alone shows no beam.
+  const isPrimaryBeam = primaryDef?.category === 'moving-head';
+  const beamDimmer =
+    isPrimaryBeam && primaryFixture ? (outputChannels[primaryFixture.address - 1 + 5] ?? 0) : 0;
+  const beamShutter =
+    isPrimaryBeam && primaryFixture ? (outputChannels[primaryFixture.address - 1 + 6] ?? 0) : 0;
+  const beamShutterClosed = isPrimaryBeam && beamDimmer > 0 && beamShutter < 4;
+
+  const openBeamHome = () => {
+    if (compatibleIds.length === 0) return;
+    onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: 1, value: 127 });
+    onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: 3, value: 127 });
+    onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: 6, value: 255 });
+    onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: 7, value: 105 });
+    onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: 13, value: 127 });
+  };
 
   const handleSaveGroup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,11 +332,24 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
               {show.groups.map((group) => {
                 const firstPatch = show.patch.find((p) => group.fixtureIds.includes(p.id));
                 const actualVal = firstPatch ? (outputChannels[firstPatch.address - 1] ?? 0) : 0;
+                const groupLocked =
+                  timelineLocked &&
+                  group.fixtureIds.length > 0 &&
+                  group.fixtureIds.every((id) => isFixtureLocked(id));
                 return (
-                  <div key={group.id} className="relative group/fader">
+                  <div
+                    key={group.id}
+                    className={`relative group/fader ${
+                      groupLocked ? 'opacity-50 pointer-events-none' : ''
+                    }`}
+                  >
                     <Fader
                       label={group.name}
-                      sublabel={`${group.fixtureIds.length}顆 · ${group.targetRole}`}
+                      sublabel={
+                        groupLocked
+                          ? '控管中'
+                          : `${group.fixtureIds.length}顆 · ${group.targetRole}`
+                      }
                       value={engine.groupLevels[group.id] ?? 0}
                       actualValue={engine.autoFadeEnabled ? actualVal : undefined}
                       fillColor={group.colorHex ?? '#d9922e'}
@@ -308,9 +375,13 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
           </section>
 
           {primaryFixture && primaryMode ? (
-            <section className="surface-card p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <div className="flex items-center gap-2 min-w-0">
+            <section
+              className={`surface-card p-4 ${
+                isCategoryLocked(primaryDef?.category) ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h2 className="text-sm font-semibold text-[#ededed] truncate">
                     {compatibleIds.length > 1
                       ? `已選 ${compatibleIds.length} 顆 ${primaryDef?.model}（同步控制）`
@@ -326,8 +397,45 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                           primaryFixture.address + primaryFixture.channelCount - 1
                         }`}
                   </span>
+                  {isCategoryLocked(primaryDef?.category) ? (
+                    <span className="text-[11px] rounded bg-[rgba(217,146,46,0.2)] text-[#d9922e] px-2 py-0.5">
+                      燈表播放控管中
+                    </span>
+                  ) : null}
                 </div>
+
+                {isPrimaryBeam ? (
+                  <button
+                    type="button"
+                    onClick={openBeamHome}
+                    className="h-8 px-3 rounded-md bg-[#232325] border border-[rgba(217,146,46,0.45)] text-xs text-[#ededed] hover:bg-[#2d2d30] cursor-pointer"
+                  >
+                    定位開光（開啟快門）
+                  </button>
+                ) : null}
               </div>
+
+              {beamShutterClosed ? (
+                <div className="mb-3 rounded-lg bg-[rgba(217,146,46,0.14)] border border-[rgba(217,146,46,0.35)] px-3 py-2 text-xs text-[#ededed] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Beam 快門（軌道 7 閃爍）目前為 {beamShutter}，屬於關閉狀態，請設為 104–107 或 251–255 才會透光。
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCommand({
+                        type: 'setFixturesChannel',
+                        fixture_ids: compatibleIds,
+                        channel_offset: 7,
+                        value: 105,
+                      })
+                    }
+                    className="h-7 px-2.5 rounded bg-[#d9922e] text-[#141415] font-medium cursor-pointer"
+                  >
+                    一鍵開啟快門
+                  </button>
+                </div>
+              ) : null}
 
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {primaryMode.channels.map((ch) => {
@@ -363,9 +471,20 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
 
         {/* Right: Custom Scenes, Chases, Safety Clear */}
         <div className="flex flex-col gap-4 min-w-0">
-          <section className="surface-card p-4 flex flex-col gap-3">
+          <section
+            className={`surface-card p-4 flex flex-col gap-3 ${
+              timelineLocked ? 'opacity-60 pointer-events-none' : ''
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#ededed]">場景預設</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#ededed]">場景</h2>
+                {timelineLocked ? (
+                  <span className="text-[11px] rounded bg-[rgba(217,146,46,0.2)] text-[#d9922e] px-2 py-0.5">
+                    燈表播放控管中
+                  </span>
+                ) : null}
+              </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -455,9 +574,20 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             </div>
           </section>
 
-          <section className="surface-card p-4">
+          <section
+            className={`surface-card p-4 ${
+              timelineLocked ? 'opacity-60 pointer-events-none' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-sm font-semibold text-[#ededed]">彩燈換色輪替</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#ededed]">彩燈換色輪替</h2>
+                {timelineLocked ? (
+                  <span className="text-[11px] rounded bg-[rgba(217,146,46,0.2)] text-[#d9922e] px-2 py-0.5">
+                    燈表播放控管中
+                  </span>
+                ) : null}
+              </div>
               {engine.activeChaseId ? (
                 <button
                   type="button"

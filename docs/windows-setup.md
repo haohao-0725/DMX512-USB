@@ -59,6 +59,17 @@
 
 ---
 
-## 6. macOS 版本規劃
+## 6. 快速操作與範例燈表
 
-由於底層已採用跨平台純 Rust（`nusb` 直接走 macOS IOKit、Tauri 2 直接走 WKWebView），**macOS 上免安裝 Zadig / 任何額外驅動**，後續可在 macOS 環境（或 GitHub Actions `macos-latest` runner）直接編譯產出 `.dmg` / `.app`。
+- **空白鍵**：全域播放 / 暫停時間碼燈表（焦點在輸入框或按鈕時自動略過）。
+- **覆蓋軌道**：在「時間碼與 3D」工具列勾選本曲燈表要接管的燈種（`面光` / `彩燈` / `Beam` / `其他`），未勾選的燈種可維持手動即時控制。
+- **浮動播放控制列**：燈表播放或暫停於曲中時，畫面下方會疊加浮動列，可跨分頁隨時拖曳進度、暫停 / 繼續或「停止並釋放」。
+- **燈具多選**：在「現場控制」按 `Ctrl` + 點擊可複選，`Shift` + 點擊可從起點連選到終點。
+- **Beam 230W 7R**：軌道 7（閃爍 / 快門）預設 `0` 為關閉快門；調亮無光束時可按警示列「一鍵開啟快門」或「定位開光（開啟快門）」。
+- **範例燈表**：下載 repo 內的 [`docs/examples/pay-money-to-my-pain-home.dmxtimeline.json`](examples/README.md) 即可直接載入 22 個 Cue 的完整動態燈表範例。
+
+---
+
+## 7. macOS 版本
+
+請參閱 [macOS 安裝與使用指南](macos-setup.md)（免安裝 Zadig / USB 驅動，提供 Universal `.dmg`）。

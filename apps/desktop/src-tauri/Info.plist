@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>用於解除 macOS 音訊輸出裝置名稱限制（例如 EVO4 等外接音效介面），不會錄音或上傳任何資料。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>用於啟動區域網路 WebSocket 伺服器，讓平板透過 Wi-Fi 遙控燈光控台。</string>
+</dict>
+</plist>

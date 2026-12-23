@@ -159,4 +159,42 @@ mod tests {
         let tl_json = tl_file.to_json_pretty().unwrap();
         assert_eq!(TimelineFile::from_json(&tl_json).unwrap(), tl_file);
     }
+
+    #[test]
+    fn bundled_example_timeline_is_valid_against_default_club_show() {
+        let show = ShowFile::default_club_show();
+        let json = include_str!("../../docs/examples/pay-money-to-my-pain-home.dmxtimeline.json");
+        let tl = TimelineFile::from_json(json).expect("example timeline JSON should be valid");
+        assert_eq!(tl.waveform_peaks.len(), 280);
+        assert!(tl.cues.len() >= 20);
+        for cue in &tl.cues {
+            assert!(
+                show.find_scene(&cue.scene_id).is_some(),
+                "cue {} references missing scene {}",
+                cue.id,
+                cue.scene_id
+            );
+            if let Some(cid) = &cue.chase_id {
+                assert!(
+                    show.find_chase(cid).is_some(),
+                    "cue {} references missing chase {}",
+                    cue.id,
+                    cid
+                );
+            }
+            if let Some(fx) = &cue.fx {
+                for fid in &fx.target_fixture_ids {
+                    assert!(
+                        show.find_patched(fid).is_some(),
+                        "cue {} references missing fixture {}",
+                        cue.id,
+                        fid
+                    );
+                }
+            }
+            if let Some(tc) = cue.timecode_ms {
+                assert!(tc <= tl.duration_ms);
+            }
+        }
+    }
 }

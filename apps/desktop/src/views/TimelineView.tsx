@@ -14,6 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { SharedAudioState } from '../App';
 import type { ConsoleConnection } from '../client';
 import { FolderPanel } from '../components/FolderPanel';
 import { Stage3DPreview } from '../components/Stage3DPreview';
@@ -26,12 +27,14 @@ import {
   type FxKind,
   type ProjectFileEntry,
   type TimecodeFps,
+  type TimelineScope,
 } from '../types';
 
 interface TimelineViewProps {
   snapshot: ConsoleSnapshot;
   connection: ConsoleConnection;
   onCommand: (cmd: EngineCommand) => void;
+  audio: SharedAudioState;
   folderPath: string | null;
   folderFiles: ProjectFileEntry[];
   onPickFolder: () => void;
@@ -48,15 +51,18 @@ const FPS_OPTIONS: { id: TimecodeFps; label: string }[] = [
 
 type CueMode = 'scene' | 'chase' | 'fx';
 
-interface AudioOutputSink {
-  deviceId: string;
-  label: string;
-}
+const SCOPE_ITEMS: { key: keyof TimelineScope; label: string }[] = [
+  { key: 'wash', label: '面光' },
+  { key: 'par', label: '彩燈' },
+  { key: 'movingHead', label: 'Beam' },
+  { key: 'other', label: '其他' },
+];
 
 export function TimelineView({
   snapshot,
   connection,
   onCommand,
+  audio,
   folderPath,
   folderFiles,
   onPickFolder,
@@ -64,22 +70,13 @@ export function TimelineView({
   onOpenFolderFile,
 }: TimelineViewProps) {
   const { engine } = snapshot;
-  const { show, stage } = engine;
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const { show, stage, timelineScope } = engine;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement>(null);
-
-  const [audioName, setAudioName] = useState<string | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [audioOutputEnabled, setAudioOutputEnabled] = useState(true);
-  const [audioDevices, setAudioDevices] = useState<AudioOutputSink[]>([]);
-  const [selectedSinkId, setSelectedSinkId] = useState<string>('default');
-  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
-  // Embedded waveform peaks come directly from the timeline file (`show.waveformPeaks`).
   const peaks = show.waveformPeaks ?? [];
-  const displayedAudioName = audioName ?? show.audioFileName ?? null;
+  const displayedAudioName = audio.audioName ?? show.audioFileName ?? null;
 
   // Add Cue form
   const [cueName, setCueName] = useState('新 Cue');
@@ -94,87 +91,7 @@ export function TimelineView({
   const [cueFadeMs, setCueFadeMs] = useState(400);
   const [cueDelayMs, setCueDelayMs] = useState(0);
 
-  const refreshAudioOutputs = async (requestPermission = false) => {
-    try {
-      if (!navigator.mediaDevices?.enumerateDevices) {
-        setAudioDevices([{ deviceId: 'default', label: '系統預設輸出' }]);
-        return;
-      }
-      if (requestPermission && navigator.mediaDevices.getUserMedia) {
-        // Chromium/WebView2 hides non-default output devices (e.g. EVO4) and strips labels
-        // until media permission is granted once. Immediately stop the temporary track.
-        try {
-          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          for (const track of tempStream.getTracks()) track.stop();
-          setAudioNotice(null);
-        } catch {
-          setAudioNotice(
-            '未授權讀取音訊裝置名稱，WebView2 僅會列出系統預設輸出。如需切換至 EVO4 等介面，也可先在 Windows 聲音設定將該介面設為預設輸出。',
-          );
-        }
-      }
-      const list = await navigator.mediaDevices.enumerateDevices();
-      const rawOutputs = list.filter((d) => d.kind === 'audiooutput');
-      const hasLabels = rawOutputs.some((d) => Boolean(d.label));
-      const outputs = rawOutputs.map((d, idx) => ({
-        deviceId: d.deviceId,
-        label:
-          d.label ||
-          (d.deviceId === 'default' ? '系統預設輸出裝置' : `音訊輸出介面 ${idx + 1}`),
-      }));
-      setAudioDevices(
-        outputs.length > 0 ? outputs : [{ deviceId: 'default', label: '系統預設輸出裝置' }],
-      );
-      if (!hasLabels && !requestPermission) {
-        setAudioNotice(
-          '瀏覽器預設隱藏音訊介面名稱（如 EVO4）；請點右側重新整理圖示並允許權限，即可列出所有輸出介面。',
-        );
-      }
-    } catch {
-      setAudioDevices([{ deviceId: 'default', label: '系統預設輸出裝置' }]);
-    }
-  };
-
-  useEffect(() => {
-    void refreshAudioOutputs(false);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
-    };
-  }, [audioUrl]);
-
-  // Apply mute state & selected audio output interface (`setSinkId`) to the `<audio>` element.
-  useEffect(() => {
-    const el = audioRef.current;
-    if (!el) return;
-    el.muted = !audioOutputEnabled;
-    if (selectedSinkId && typeof el.setSinkId === 'function') {
-      void el.setSinkId(selectedSinkId).catch(() => {
-        setAudioNotice('此音訊輸出介面暫時無法切換，將改用系統預設輸出。');
-      });
-    }
-  }, [audioOutputEnabled, selectedSinkId, audioUrl]);
-
-  // Keep loaded audio synced with engine transport.
-  useEffect(() => {
-    const el = audioRef.current;
-    if (!el || !audioUrl) return;
-    if (engine.timelinePlaying) {
-      if (Math.abs(el.currentTime * 1000 - engine.timelinePositionMs) > 350) {
-        el.currentTime = engine.timelinePositionMs / 1000;
-      }
-      void el.play().catch(() => {});
-    } else {
-      el.pause();
-      if (engine.timelinePositionMs === 0) {
-        el.currentTime = 0;
-      }
-    }
-  }, [engine.timelinePlaying, engine.timelinePositionMs, audioUrl]);
-
-  // HiDPI crisp waveform & cue markers (prevents stretching/blurriness on wide or Retina displays).
+  // HiDPI crisp waveform & staggered cue badges.
   useEffect(() => {
     const canvas = waveCanvasRef.current;
     if (!canvas) return;
@@ -182,7 +99,7 @@ export function TimelineView({
     const draw = () => {
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(300, Math.round(rect.width || 1200));
-      const cssH = Math.max(96, Math.round(rect.height || 104));
+      const cssH = Math.max(96, Math.round(rect.height || 112));
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
         canvas.width = Math.round(cssW * dpr);
@@ -218,7 +135,6 @@ export function TimelineView({
         }
       }
 
-      // Cue markers with horizontal collision avoidance (2-row stagger for dense intros).
       const dur = Math.max(1, engine.timelineDurationMs);
       let lastXRow0 = -999;
       let lastXRow1 = -999;
@@ -260,7 +176,6 @@ export function TimelineView({
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
 
-      // Playhead in bright amber (#d9922e)
       const px = Math.round((engine.timelinePositionMs / dur) * cssW) + 0.5;
       ctx.strokeStyle = '#d9922e';
       ctx.lineWidth = 2;
@@ -283,67 +198,11 @@ export function TimelineView({
     return () => ro.disconnect();
   }, [peaks, show.cues, engine.timelineDurationMs, engine.timelinePositionMs, engine.activeCueId]);
 
-  const handleAudioSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setAudioNotice(null);
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    const nextUrl = URL.createObjectURL(file);
-    setAudioUrl(nextUrl);
-    setAudioName(file.name);
-    onCommand({ type: 'setTimeSource', source: 'audio' });
-
-    try {
-      const arrayBuf = await file.arrayBuffer();
-      const ctx = new AudioContext();
-      const decoded = await ctx.decodeAudioData(arrayBuf);
-      const raw = decoded.getChannelData(0);
-      const buckets = 280;
-      const step = Math.max(1, Math.floor(raw.length / buckets));
-      const rawPeaks: number[] = [];
-      let maxPeak = 0.001;
-      for (let i = 0; i < buckets; i++) {
-        let peak = 0;
-        const start = i * step;
-        const end = Math.min(raw.length, start + step);
-        for (let j = start; j < end; j++) {
-          const abs = Math.abs(raw[j]);
-          if (abs > peak) peak = abs;
-        }
-        if (peak > maxPeak) maxPeak = peak;
-        rawPeaks.push(peak);
-      }
-      const normalized = rawPeaks.map((p) => Number((p / maxPeak).toFixed(3)));
-      onCommand({
-        type: 'setTimelineAudio',
-        audio_file_name: file.name,
-        waveform_peaks: normalized,
-      });
-      onCommand({
-        type: 'setTimelineDuration',
-        duration_ms: Math.round(decoded.duration * 1000),
-      });
-      await ctx.close();
-      setAudioNotice('已將音訊波形嵌入目前燈表，另存燈表時會一併寫入 .dmxtimeline.json。');
-    } catch {
-      onCommand({
-        type: 'setTimelineAudio',
-        audio_file_name: file.name,
-        waveform_peaks: [],
-      });
-      setAudioNotice('此音檔格式無法解碼波形，仍可使用時間軸與音檔播放對位。');
-    }
-    e.target.value = '';
-  };
-
   const handleCanvasScrub = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const posMs = Math.round(ratio * engine.timelineDurationMs);
-    onCommand({ type: 'timelineSeek', position_ms: posMs });
-    if (audioRef.current) {
-      audioRef.current.currentTime = posMs / 1000;
-    }
+    audio.onSeekAudio(posMs);
     setCueTimeSec((posMs / 1000).toFixed(1));
   };
 
@@ -385,16 +244,23 @@ export function TimelineView({
       audioFileName: displayedAudioName ?? undefined,
     });
     if (res.ok) {
-      setSaveNotice(`已另存燈表（含波形）：${res.path}`);
+      setSaveNotice(`已另存燈表（含波形與覆蓋範圍）：${res.path}`);
       if (folderPath) onRefreshFolder();
     } else if (res.error) {
       setSaveNotice(res.error);
     }
   };
 
+  const toggleScope = (key: keyof TimelineScope) => {
+    onCommand({
+      type: 'setTimelineScope',
+      scope: { ...timelineScope, [key]: !timelineScope[key] },
+    });
+  };
+
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1640px] mx-auto w-full">
-      {/* Transport & Timecode Bar — GO is the sole amber primary button */}
+      {/* Transport, Scope & Timecode Bar — GO is the sole amber primary button */}
       <section className="surface-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -423,6 +289,7 @@ export function TimelineView({
               onCommand({ type: engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' })
             }
             className="h-10 px-3.5 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+            title="空白鍵也可播放 / 暫停"
           >
             {engine.timelinePlaying ? (
               <>
@@ -457,13 +324,36 @@ export function TimelineView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Track Scope Mask */}
+          <div className="flex items-center gap-1 bg-[#141415] border border-[rgba(237,237,237,0.08)] rounded-lg px-2 py-1">
+            <span className="text-[11px] text-[#85858b] mr-1">覆蓋軌道</span>
+            {SCOPE_ITEMS.map((item) => {
+              const on = timelineScope[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleScope(item.key)}
+                  className={`h-7 px-2 rounded text-xs cursor-pointer transition-colors ${
+                    on
+                      ? 'bg-[#232325] text-[#ededed] border border-[rgba(217,146,46,0.55)]'
+                      : 'text-[#85858b] border border-transparent hover:text-[#a1a1a6]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={handleSaveTimeline}
             className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Save size={14} strokeWidth={1.5} />
-            另存燈表（含波形）
+            另存燈表
           </button>
 
           <div className="font-mono-num text-2xl font-medium text-[#ededed] bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] rounded-lg px-3 py-1">
@@ -729,7 +619,7 @@ export function TimelineView({
         </section>
       </div>
 
-      {/* Audio Waveform Timeline + Computer Audio Output Routing */}
+      {/* Audio Waveform Timeline + Persistent Audio Output Controls */}
       <section className="surface-card p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3">
@@ -743,21 +633,23 @@ export function TimelineView({
             <span className="inline-flex items-center gap-1 text-[11px] text-[#a1a1a6]">
               <span className="h-2.5 w-2.5 rounded-sm bg-[#38bdf8]" /> 目前 Cue
             </span>
+            <span className="text-[11px] text-[#85858b] hidden sm:inline">
+              按空白鍵播放 / 暫停
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Toggle computer audio playback on/off */}
             <button
               type="button"
-              aria-pressed={audioOutputEnabled}
-              onClick={() => setAudioOutputEnabled((v) => !v)}
+              aria-pressed={audio.audioOutputEnabled}
+              onClick={audio.onToggleOutput}
               className={`h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                audioOutputEnabled
+                audio.audioOutputEnabled
                   ? 'bg-[#232325] border-[rgba(237,237,237,0.14)] text-[#ededed]'
                   : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#85858b]'
               }`}
             >
-              {audioOutputEnabled ? (
+              {audio.audioOutputEnabled ? (
                 <>
                   <Volume2 size={14} strokeWidth={1.5} />
                   電腦音訊輸出：開
@@ -770,15 +662,14 @@ export function TimelineView({
               )}
             </button>
 
-            {/* Audio output interface selector (`setSinkId`) */}
             <div className="inline-flex items-center gap-1">
               <select
-                value={selectedSinkId}
-                onChange={(e) => setSelectedSinkId(e.target.value)}
+                value={audio.selectedSinkId}
+                onChange={(e) => audio.onSelectSink(e.target.value)}
                 aria-label="音訊輸出介面"
                 className="h-8 max-w-[200px] rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-xs text-[#ededed]"
               >
-                {audioDevices.map((dev) => (
+                {audio.audioDevices.map((dev) => (
                   <option key={dev.deviceId} value={dev.deviceId}>
                     {dev.label}
                   </option>
@@ -786,9 +677,9 @@ export function TimelineView({
               </select>
               <button
                 type="button"
-                onClick={() => void refreshAudioOutputs(true)}
+                onClick={() => audio.onRefreshDevices(true)}
                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
-                title="授權並重新偵測所有音訊輸出裝置（例如 EVO4）"
+                title="授權並重新偵測所有音訊輸出裝置（如 EVO4）"
               >
                 <RefreshCw size={13} strokeWidth={1.5} />
               </button>
@@ -806,7 +697,11 @@ export function TimelineView({
               ref={fileInputRef}
               type="file"
               accept="audio/*"
-              onChange={handleAudioSelected}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) audio.onLoadAudioFile(file);
+                e.target.value = '';
+              }}
               className="hidden"
             />
           </div>
@@ -820,7 +715,7 @@ export function TimelineView({
                 （已嵌入 {peaks.length} 筆波形點）
               </span>
             ) : null}
-            {!audioUrl && show.audioFileName ? (
+            {!audio.audioUrl && show.audioFileName ? (
               <span className="text-[11px] text-[#d9922e]">
                 目前顯示已存波形，若要由電腦播放聲音請重新載入對應音檔。
               </span>
@@ -828,15 +723,13 @@ export function TimelineView({
           </div>
         ) : null}
 
-        {audioNotice ? <div className="text-xs text-[#a1a1a6]">{audioNotice}</div> : null}
+        {audio.audioNotice ? <div className="text-xs text-[#a1a1a6]">{audio.audioNotice}</div> : null}
 
         <canvas
           ref={waveCanvasRef}
           onClick={handleCanvasScrub}
           className="w-full h-[112px] block rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
         />
-
-        {audioUrl ? <audio ref={audioRef} src={audioUrl} className="hidden" /> : null}
       </section>
     </div>
   );

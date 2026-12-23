@@ -546,6 +546,7 @@ impl EngineHost {
                         audio_file_name,
                         waveform_peaks,
                     } => eng.set_timeline_audio(audio_file_name, waveform_peaks),
+                    EngineCommand::SetTimelineScope { scope } => eng.set_timeline_scope(scope),
                     EngineCommand::ApplyStagePreset { preset } => eng.apply_stage_preset(&preset),
                     EngineCommand::UpsertStageSupport { support } => {
                         eng.upsert_stage_support(support);

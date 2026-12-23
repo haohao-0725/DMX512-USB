@@ -122,6 +122,13 @@ export interface Chase {
 export type TimecodeFps = 'fps24' | 'fps25' | 'fps2997Df' | 'fps30';
 export type TimeSource = 'internal' | 'audio' | 'ltc' | 'mtc';
 
+export interface TimelineScope {
+  wash: boolean;
+  par: boolean;
+  movingHead: boolean;
+  other: boolean;
+}
+
 export type FxKind =
   | 'color_cycle'
   | 'color_alt'
@@ -253,6 +260,7 @@ export interface EngineSnapshot {
   timecodeFps: TimecodeFps;
   timecodeFormatted: string;
   timeSource: TimeSource;
+  timelineScope: TimelineScope;
   groupLevels: Record<string, number>;
   outputChannels: number[];
   manualTargets: Record<string, number>;
@@ -311,6 +319,7 @@ export type EngineCommand =
   | { type: 'setTimelineDuration'; duration_ms: number }
   | { type: 'setTimeSource'; source: TimeSource }
   | { type: 'setTimelineAudio'; audio_file_name?: string | null; waveform_peaks: number[] }
+  | { type: 'setTimelineScope'; scope: TimelineScope }
   | { type: 'applyStagePreset'; preset: string }
   | { type: 'upsertStageSupport'; support: StageSupport }
   | { type: 'deleteStageSupport'; support_id: string }

@@ -255,24 +255,33 @@ impl Cyl6602Output {
         // or may not expose an interface claimable before set_configuration(1).
         // `nusb::Device::control_{in,out}` also works directly over EP0 on macOS/Linux.
         #[cfg(not(target_os = "windows"))]
-        let handle = {
+        let (handle, setup_note) = {
+            let mut note: Option<String> = None;
             if device.active_configuration().is_err() {
                 if let Err(err) = device.set_configuration(1).wait() {
                     warn!(device = %self.id, error = %err, "set_configuration(1) returned error; continuing");
+                    note = Some(format!("set_configuration(1): {err}"));
                 }
             }
             match device.claim_interface(0).wait() {
-                Ok(interface) => ControlHandle::Interface(interface),
+                Ok(interface) => (ControlHandle::Interface(interface), note),
                 Err(err) => {
                     warn!(
                         device = %self.id,
                         error = %err,
                         "claim_interface(0) failed on non-Windows host; falling back to Device EP0 control handle"
                     );
-                    ControlHandle::Device(device)
+                    let extra = format!("claim_interface(0): {err}");
+                    let merged = match note {
+                        Some(prev) => format!("{prev}; {extra}"),
+                        None => extra,
+                    };
+                    (ControlHandle::Device(device), Some(merged))
                 }
             }
         };
+        #[cfg(target_os = "windows")]
+        let setup_note: Option<String> = None;
 
         let rand_byte = next_rand_byte();
         let resp = handle
@@ -287,9 +296,15 @@ impl Cyl6602Output {
                 },
                 HANDSHAKE_TIMEOUT,
             )
-            .map_err(|e| DriverError::UsbIo {
-                operation: "handshake(0x11)",
-                detail: e.to_string(),
+            .map_err(|e| {
+                let detail = match &setup_note {
+                    Some(n) => format!("{e} [{n}]"),
+                    None => e.to_string(),
+                };
+                DriverError::UsbIo {
+                    operation: "handshake(0x11)",
+                    detail,
+                }
             })?;
 
         verify_handshake_response(rand_byte, &resp)?;

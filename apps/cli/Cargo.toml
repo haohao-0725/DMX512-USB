@@ -1,0 +1,15 @@
+[package]
+name = "dmx-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line utility for probing and testing DMX512 outputs"
+
+[dependencies]
+clap.workspace = true
+dmx-core.workspace = true
+dmx-driver-api.workspace = true
+dmx-driver-cyl-6602.workspace = true
+dmx-driver-simulator.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

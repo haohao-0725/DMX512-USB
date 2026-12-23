@@ -26,3 +26,4 @@
 | [0002](0002-repository-layout.md) | Repo 目錄結構 | accepted |
 | [0003](0003-tech-stack.md) | 技術棧選擇（Rust + Tauri 2 + Web 前端） | accepted |
 | [0004](0004-remote-control-strategy.md) | 平板 / 行動裝置控制策略（LAN Web 多點觸控優先） | accepted |
+| [0005](0005-split-file-formats.md) | 拆分 Patch、3D 舞台場景與燈表為獨立存檔格式 | accepted |

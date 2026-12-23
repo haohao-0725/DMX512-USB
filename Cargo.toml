@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+  "core",
+  "drivers/api",
+  "drivers/simulator",
+  "drivers/cyl-6602",
+  "apps/cli",
+  "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+dmx-core = { path = "core" }
+dmx-driver-api = { path = "drivers/api" }
+dmx-driver-simulator = { path = "drivers/simulator" }
+dmx-driver-cyl-6602 = { path = "drivers/cyl-6602" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+nusb = "0.2"

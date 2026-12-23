@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-deep: #0f0f10;
+  --bg-page: #141415;
+  --bg-card: #19191b;
+  --bg-raised: #232325;
+  --hairline: rgba(237, 237, 237, 0.08);
+  --hairline-strong: rgba(237, 237, 237, 0.14);
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a6;
+  --text-muted: #85858b;
+  --accent: #d9922e;
+  --accent-ink: #141415;
+  --positive: #4cc38a;
+  --negative: #e5484d;
+  --tape-bg: #e8e6e0;
+  --tape-ink: #171717;
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei",
+      system-ui, -apple-system, sans-serif;
+    line-height: 1.5;
+    line-break: strict;
+    font-style: normal;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    font-style: normal;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature detail: console scribble strip tape used solely for fader, fixture, and group labels. */
+.scribble-strip {
+  background-color: var(--tape-bg);
+  color: var(--tape-ink);
+  border-radius: 4px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.surface-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+}
+
+.surface-raised {
+  background-color: var(--bg-raised);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+/* Quiet dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(237, 237, 237, 0.16) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(237, 237, 237, 0.16);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}

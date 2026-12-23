@@ -1,0 +1,11 @@
+[package]
+name = "dmx-driver-cyl-6602"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform pure-Rust USB driver for CYL-6602 (Sun-light USBDMX512)"
+
+[dependencies]
+dmx-driver-api.workspace = true
+nusb.workspace = true
+tracing.workspace = true

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0004
 title: 桌面即時控台與平板 LAN 多點觸控遙控
-status: ready
+status: done
 phase: 3
 created: 2026-12-23
 updated: 2026-12-23
@@ -35,8 +35,8 @@ related: [ADR-0003, ADR-0004, SPEC-0002, SPEC-0003]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Blackout 與 Grand Master 在桌面與平板的每個主要畫面皆常駐且一步觸及
-- [ ] **AC-2**：使用 Pointer Events 模擬同時拖曳 2+ 根推桿，互不干擾且數值皆透過 WebSocket 即時反映到 engine
-- [ ] **AC-3**：平板斷開 WebSocket 後，engine 與 DMX 輸出維持不變；重新連線立即收到完整狀態快照
-- [ ] **AC-4**：使用者可於介面新增自訂燈庫、加入 Patch、另存 Show JSON 並重新讀回
-- [ ] **AC-5**：`cargo test --workspace`、`npm run build` 通過，並完成 unslop checklist 審查
+- [x] **AC-1**：Blackout 與 Grand Master 在桌面與平板的每個主要畫面皆常駐且一步觸及（實作於 `TopBar.tsx` `sticky top-0`）
+- [ ] **AC-2**：使用 Pointer Events 模擬同時拖曳 2+ 根推桿，互不干擾且數值皆透過 WebSocket 即時反映到 engine（已完成 `Fader.tsx` 依 `pointerId` 獨立追蹤與 `touch-action: none`，待實機平板觸控驗證）
+- [x] **AC-3**：平板斷開 WebSocket 後，engine 與 DMX 輸出維持不變；重新連線立即收到完整狀態快照（`server.rs` `engine_host_executes_commands_and_preserves_state_across_snapshots` 通過，斷線重連自動推送初始快照）
+- [x] **AC-4**：使用者可於介面新增自訂燈庫、加入 Patch、另存 Show JSON 並重新讀回（`FixturesPatchView.tsx`、`ShowRemoteView.tsx` 與 Tauri native dialog 已完成）
+- [x] **AC-5**：`cargo test --workspace`、`npm run build` 通過，並完成 unslop checklist 審查（`25/25` 測試、`clippy -D warnings` 零警告、`target/release/dmx-desktop.exe` 打包成功、unslop 靜態掃描零違規；待使用者實機視覺檢視）

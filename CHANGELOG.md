@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 ### Added
 
 - 建立 repo 架構：agent 指引、git hooks、文件規範、spec / ADR 模板
@@ -20,3 +22,11 @@
 - 新增 [SPEC-0002](docs/specs/SPEC-0002-core-and-drivers.md)、[SPEC-0003](docs/specs/SPEC-0003-fixtures-patch-and-show.md)、[SPEC-0004](docs/specs/SPEC-0004-desktop-and-lan-remote.md)
 - 新增 `fixtures/` JSON schema 與社團預設三款燈具（面光 2ch、RGBW 彩燈 8ch、Beam 230W 7R 16ch）
 - 查明 CYL-6602 原裝接法對子板 `3-1-2` 排座極性反相並確認紅燈為下 cmd 時閃一下；對調兩條排線左 / 右端子後複驗通過：`OUT2`（`99.994%`）與 `OUT1`（`99.995%`）皆已符合標準 DMX512（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`、`0` errors、`0` glitches），[SPEC-0001](docs/specs/SPEC-0001-device-identification.md) 標記為 `done`
+- 完成 Phase 1（`dmx-core`、`dmx-driver-api`、`dmx-driver-simulator`、`dmx-driver-cyl-6602`、`dmx-cli`）：純 Rust `nusb` 實機通過 `Sun-light / USBDMX512` 辨識、`0x11` 握手與 512 B 連續傳輸（`avg=18.81 ms / 53.16 fps`），[SPEC-0002](docs/specs/SPEC-0002-core-and-drivers.md) 標記為 `done`
+- 完成 Phase 2（燈庫模型、Patch 重疊與越界驗證、Groups / Scenes / Chases、`ShowFile` JSON 讀寫與社團預設場次 `112 ch`），[SPEC-0003](docs/specs/SPEC-0003-fixtures-patch-and-show.md) 標記為 `done`
+- 完成 Phase 3 實作（Tauri 2 桌面即時控台、內嵌 `axum` LAN HTTP / WebSocket server、`/remote` 多點觸控平板視圖、unslop 暗色 graphite 介面與膠帶標籤），並成功打包獨立執行檔 `target/release/dmx-desktop.exe`（`11.97 MiB`）
+- 修復並強化 Phase 3 實測回饋：統一 `EngineHost` 單調時鐘修復 Chase 與 Scene Fade 不前進的問題、新增區網 IP 手動「重新偵測 IP」按鈕與 5 秒自動偵測、新增「空白場次（空白 Patch）」、平板 `/remote` 新增全螢幕切換、版面縮放（`90%`–`130%`）與自動淡入淡出跟隨（Slew Fade），[SPEC-0004](docs/specs/SPEC-0004-desktop-and-lan-remote.md) 標記為 `done`
+- 實作 Phase 4（[SPEC-0005](docs/specs/SPEC-0005-3d-preview-and-timeline.md)）：`core/` 時間碼（`24 / 25 / 29.97df / 30 fps`）與 Cue List / Timeline 狀態機、Three.js 輕量 3D 舞台即時預覽（面光 / RGBW 分區燈珠 / Beam Pan/Tilt/色盤/Strobe）、本機音檔波形對位 Timeline 與琥珀色 `GO` 按鈕，重新打包 `target/release/dmx-desktop.exe`（`12.28 MiB`）
+- 新增 [ADR-0005](docs/adr/0005-split-file-formats.md) 與實作 [SPEC-0006](docs/specs/SPEC-0006-custom-stage-fx-and-live-editing.md)：拆分 `*.dmxpatch.json` / `*.dmxstage.json` / `*.dmxtimeline.json` 並新增演出資料夾清單、新增自訂 3D 場景編輯器（支援大三腳架橫桿 4 燈範本與自由座標）、動態 FX 燈表引擎（顏色循環 / 雙色交替 / 呼吸波形 / 爆閃 / 搖頭燈畫圓）、修復播放時 3D 視角鎖定與燈表停止後現場推桿卡死問題、區分波形軸 Playhead（琥珀）與作用中 Cue（青藍），以及現場彩燈複選、自訂群組與自訂場景擷取（`target/release/dmx-desktop.exe`，`12.81 MiB`）
+- 強化燈表與時間碼頁面：將「演出資料夾清單」同步放進「時間碼與 3D」分頁（支援記憶上次資料夾）、將音訊波形 peaks 嵌入 `*.dmxtimeline.json` 燈表檔案，並新增電腦音訊輸出開關（靜音 / 開啟）與音訊輸出介面選擇（`setSinkId`，`target/release/dmx-desktop.exe`，`12.77 MiB`）
+- 修復 3D 舞台、波形清晰度與音訊裝置名稱問題：修正三腳架倒插並調亮所有鋁架 / 底座顏色、改以世界座標射線精準對齊 Beam 地面光斑、加入每顆燈具的 3D 顯示開關（三腳架 4 燈範本預設隱藏多餘燈具）、波形改用 HiDPI `devicePixelRatio` 與雙排防重疊 Cue 標籤、音訊裝置重新整理支援 `getUserMedia` 解鎖真實介面名稱（如 EVO4），移除現場控制「清除手動」按鈕，並新增 [Windows 安裝與驅動指南](docs/windows-setup.md) 與更新 [README.md](README.md)

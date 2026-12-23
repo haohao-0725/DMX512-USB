@@ -1,25 +1,23 @@
 # core/
 
-燈光引擎。純邏輯，不碰任何 IO。
+燈光引擎（crate：`dmx-core`）。純邏輯，不碰任何 IO（無 USB、無網路、無檔案系統、無系統時鐘、無 UI 框架）。
 
-## 職責
+## 模組
 
-| 子模組 | 內容 |
+| 模組 | 內容 |
 | --- | --- |
-| universe | 512 bytes 的 buffer 與 address / index 轉換 |
-| fixtures model | 燈具定義、mode、attribute 的資料模型（資料本身在 `fixtures/`） |
-| patch | 燈具 → universe / 起始位址 |
-| programmer | 現場手動設定 |
-| playback | cue list（GO / BACK / fade / delay）、chase |
-| timeline | 依時間排列的事件 |
-| timecode | 時間來源抽象（內部、音檔、LTC、MTC 由 app 層提供實作） |
-| merger | HTP / LTP 合併、grand master、blackout |
-| show | show 檔的資料模型與版本遷移 |
+| `address.rs` | `DmxAddress`（1–512）↔ `index`（0–511）、`UniverseId`（1 起算）、`CoreError` |
+| `universe.rs` | 512 bytes `Universe` buffer（預設全 0 blackout） |
+| `clock.rs` | `Clock` trait 與測試用 `FakeClock` |
+| `merger.rs` | `MergeMode`（HTP / LTP）、`MergeLayer`、`Fade`、`Merger`（grand master + blackout） |
+| `fixture.rs` | 符合 `fixtures/schema/fixture.schema.json` 的資料模型與驗證，編譯期嵌入三款社團預設燈具 |
+| `show.rs` | `ShowFile`（`schemaVersion: 1`）、Patch 重疊 / 越界驗證、Groups、Scenes、Chases、社團預設場次（112 ch） |
+| `engine.rs` | `EngineState` 單一事實來源狀態機（接受外部注入 `now_ms`） |
 
-## 規則
+## 測試
 
-- 不得依賴 USB、網路、檔案系統、系統時鐘、UI 框架。
-- 時間由外部注入；測試用假時鐘。
-- 必須可以在沒有硬體的情況下完整測試。
+```powershell
+cargo test -p dmx-core
+```
 
-狀態：尚未開始（等 [ADR-0003](../docs/adr/0003-tech-stack.md)）。
+狀態：Phase 1–2 完成（[SPEC-0002](../docs/specs/SPEC-0002-core-and-drivers.md)、[SPEC-0003](../docs/specs/SPEC-0003-fixtures-patch-and-show.md)）。

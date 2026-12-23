@@ -28,46 +28,50 @@ flowchart LR
 - [x] 用邏輯分析儀量測 break / MAB / 幀率（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`）
 - [x] 決定技術棧：[ADR-0003](adr/0003-tech-stack.md) 與 [ADR-0004](adr/0004-remote-control-strategy.md) 進入 `accepted`
 
-## Phase 1：Core + Driver + CLI ← 目前
+## Phase 1：Core + Driver + CLI ✅
 
-目標：建立純邏輯 `core/`、可替換輸出後端與命令列測試工具。詳見 [SPEC-0002](specs/SPEC-0002-core-and-drivers.md)。
+目標：建立純邏輯 `core/`、可替換輸出後端與命令列測試工具。詳見 [SPEC-0002](specs/SPEC-0002-core-and-drivers.md)（`done`）。
 
-- [ ] 定義 `DmxOutput` / `DmxOutputProvider` trait
-- [ ] `core`：Universe buffer、1–512 `address` ↔ 0–511 `index`、HTP/LTP 合併、grand master、blackout、假時鐘
-- [ ] `drivers/simulator`（無硬體開發與測試）
-- [ ] `drivers/cyl-6602`：開啟、`0x11` 握手、`rand^0x02` 整幀/區段寫入、斷線自動重連、關閉前 blackout
-- [ ] `apps/cli`：`devices`、`set`、`range`、`blackout`、`chase`、`bench`
-- [ ] 固定頻率輸出迴圈（預設 40 fps，不阻塞 UI）
+- [x] 定義 `DmxOutput` / `DmxOutputProvider` trait
+- [x] `core`：Universe buffer、1–512 `address` ↔ 0–511 `index`、HTP/LTP 合併、grand master、blackout、假時鐘
+- [x] `drivers/simulator`（無硬體開發與測試）
+- [x] `drivers/cyl-6602`：開啟、`0x11` 握手、`rand^0x02` 整幀/區段寫入、`rand^0x01` 單通道寫入、斷線自動重連、關閉前 blackout（實測 `53.16 fps`）
+- [x] `apps/cli`：`devices`、`set`、`range`、`blackout`、`chase`、`bench`
+- [x] 固定頻率輸出迴圈（預設 40 fps，不阻塞 UI）
 
-## Phase 2：燈庫、Patch 與 Show 存檔
+## Phase 2：燈庫、Patch 與 Show 存檔 ✅
 
-目標：定義社團常用燈具、支援自訂燈庫與 Show 檔另存 / 讀檔。詳見 [SPEC-0003](specs/SPEC-0003-fixtures-patch-and-show.md)。
+目標：定義社團常用燈具、支援自訂燈庫與 Show 檔另存 / 讀檔。詳見 [SPEC-0003](specs/SPEC-0003-fixtures-patch-and-show.md)（`done`）。
 
-- [ ] `fixtures/schema/fixture.schema.json` 與三款預設燈具：面光 2ch、RGBW 彩燈 8ch（分區固定色燈珠）、230W 7R Beam 16ch
-- [ ] 燈庫 CRUD 與驗證（自訂新增 / 編輯 / 匯出 JSON）
-- [ ] Patch：燈具 → universe 起始位址、重疊衝突檢查
-- [ ] Show 模型：patch、群組（groups）、場景/預設（scenes / palettes）、彩燈換色輪替（chases）
-- [ ] Show JSON 另存新檔 / 讀檔與 `schemaVersion`
+- [x] `fixtures/schema/fixture.schema.json` 與三款預設燈具：面光 2ch、RGBW 彩燈 8ch（分區固定色燈珠）、230W 7R Beam 16ch
+- [x] 燈庫 CRUD 與驗證（自訂新增 / 編輯 / 匯出 JSON）
+- [x] Patch：燈具 → universe 起始位址、重疊衝突檢查
+- [x] Show 模型：patch、群組（groups）、場景/預設（scenes / palettes）、彩燈換色輪替（chases）
+- [x] Show JSON 另存新檔 / 讀檔與 `schemaVersion`
 
-## Phase 3：桌面即時控台 + 平板 LAN 多點觸控遙控
+## Phase 3：桌面即時控台 + 平板 LAN 多點觸控遙控 ✅
 
-目標：打造符合 [ui-direction.md](design/ui-direction.md)（unslop）的桌面主程式與區網觸控網頁，可打包為 Windows exe 並支援未來 macOS。詳見 [SPEC-0004](specs/SPEC-0004-desktop-and-lan-remote.md)。
+目標：打造符合 [ui-direction.md](design/ui-direction.md)（unslop）的桌面主程式與區網觸控網頁，可打包為 Windows exe 並支援未來 macOS。詳見 [SPEC-0004](specs/SPEC-0004-desktop-and-lan-remote.md)（`done`）。
 
-- [ ] Tauri 2 + React/TypeScript/Tailwind 桌面殼與內建 `axum` LAN HTTP/WebSocket server
-- [ ] Blackout 與 Grand Master 永遠可見、一步觸及
-- [ ] 多點觸控滑桿元件（`pointerId` + `touch-action: none`），支援多指同時拖曳
-- [ ] 群組 / 燈具控制、彩燈換色場景（Scene / Chase 輪替按鈕）、Channel 檢視與覆蓋
-- [ ] 燈庫管理介面（新增 / 編輯自訂燈庫）、Patch 設定介面、Show 另存新檔 / 讀檔
-- [ ] 平板 LAN 遙控介面（顯示區網網址與連線狀態；斷線後引擎持續輸出，重連自動同步）
-- [ ] unslop 自我審查 checklist 與 Windows 打包驗證
+- [x] Tauri 2 + React/TypeScript/Tailwind 桌面殼與內建 `axum` LAN HTTP/WebSocket server
+- [x] Blackout 與 Grand Master 永遠可見、一步觸及
+- [x] 多點觸控滑桿元件（`pointerId` + `touch-action: none`），支援多指同時拖曳
+- [x] 群組 / 燈具控制、彩燈換色場景（Scene / Chase 輪替按鈕）、Channel 檢視與覆蓋
+- [x] 燈庫管理介面（新增 / 編輯自訂燈庫）、Patch 設定介面、Show 另存新檔 / 讀檔
+- [x] 平板 LAN 遙控介面（顯示區網網址與連線狀態；斷線後引擎持續輸出，重連自動同步）
+- [x] 實測回饋修正：Chase 單調時鐘同步、LAN IP 手動 / 自動重新偵測、空白場次（Blank Patch）、平板全螢幕與版面縮放、自動淡入淡出跟隨（Slew Fade）
+- [x] unslop 靜態審查與 Windows 打包驗證（`target/release/dmx-desktop.exe`）
 
-## Phase 4：簡易 3D 舞台預覽 + Timeline / Timecode
+## Phase 4：簡易 3D 舞台預覽 + Timeline / Timecode ← 實作完成，待實機體驗
 
-- [ ] Three.js 輕量 3D 舞台預覽（地板、Truss、面光 / RGBW / Beam 光錐即時反映 Dimmer / RGBW / Pan / Tilt / Strobe）
-- [ ] Cue list：GO / BACK / fade time / delay
-- [ ] Timeline 編輯器（音訊波形對位）
-- [ ] 時間來源：內部時鐘、音檔播放、LTC / MTC
-- [ ] 預編播放與現場手動的合併
+詳見 [SPEC-0005](specs/SPEC-0005-3d-preview-and-timeline.md)。
+
+- [x] Three.js 輕量 3D 舞台預覽（地板、Truss、面光 / RGBW 分區燈珠 / Beam 光錐即時反映 Dimmer / RGBW / Pan / Tilt / Strobe，附視角預設）
+- [x] Cue list：GO（琥珀色主強調按鈕）/ BACK / Jump / fade time / delay
+- [x] Timeline 編輯器（本機音訊波形繪製、點擊跳轉與 Cue 對位）
+- [x] 時間來源抽象：內部時鐘、音檔播放同步（`ltc` / `mtc` 介面已於 `core/` 預留）
+- [x] 預編播放與現場手動的 HTP / LTP 合併
+- [ ] 使用者實機視覺檢視、音檔對位與 LTC / MTC 硬體輸入（選做）
 
 ## Phase 5：Android USB OTG 直連（選做）
 

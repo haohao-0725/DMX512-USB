@@ -1,7 +1,7 @@
 ---
 id: SPEC-0003
 title: 燈庫、Patch、群組、場景與 Show 存檔
-status: ready
+status: done
 phase: 2
 created: 2026-12-23
 updated: 2026-12-23
@@ -45,6 +45,6 @@ related: [ADR-0003, SPEC-0002]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Given 社團預設 Show（8 面光 2ch + 8 彩燈 8ch + 2 Beam 16ch），When 載入並檢查 Patch，Then 總佔用 `112 ch`、零衝突
-- [ ] **AC-2**：Given 新增兩顆燈具且位址重疊，When 呼叫 `patch.add()`，Then 回傳明確的衝突錯誤並列出重疊位址
-- [ ] **AC-3**：Given 將 Show 存檔再讀回，When 比對 Patch / Groups / Scenes / Chases，Then 資料完全一致
+- [x] **AC-1**：Given 社團預設 Show（8 面光 2ch + 8 彩燈 8ch + 2 Beam 16ch），When 載入並檢查 Patch，Then 總佔用 `112 ch`、零衝突（`default_club_show_matches_spec_ac1` 通過）
+- [x] **AC-2**：Given 新增兩顆燈具且位址重疊，When 呼叫 `patch.add()`，Then 回傳明確的衝突錯誤並列出重疊位址（`patch_add_rejects_overlap_and_overflow_ac2` 通過）
+- [x] **AC-3**：Given 將 Show 存檔再讀回，When 比對 Patch / Groups / Scenes / Chases，Then 資料完全一致（`show_json_round_trip_matches_ac3` 通過）

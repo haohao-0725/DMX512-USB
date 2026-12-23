@@ -1,0 +1,9 @@
+[package]
+name = "dmx-driver-simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-memory simulator backend for DMX512 development and testing"
+
+[dependencies]
+dmx-driver-api.workspace = true

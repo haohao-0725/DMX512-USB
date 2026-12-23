@@ -1,0 +1,11 @@
+[package]
+name = "dmx-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-logic DMX512 lighting engine with zero IO dependencies"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

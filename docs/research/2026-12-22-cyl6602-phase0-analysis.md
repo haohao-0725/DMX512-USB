@@ -141,4 +141,32 @@ IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION:
 - [x] 回寫到 `docs/specs/SPEC-0001-device-identification.md` 與 `docs/roadmap.md`
 - [x] 最終複測確認 XLR 1 / 2 / 3（含孔間電阻 `2↔3 = 140 Ω`，確認為標準 DMX512 XLR-3）
 - [x] 確認綠 / 紅 LED 硬體接法（綠燈 = 5V 電源燈，紅燈 = 負極經 1K 接 `ATmega8A Pin 23`）
-- [ ] 使用者同意後，以 Zadig 將 `USBDMX512`（目前無 driver）綁定至 `WinUSB`，撰寫 `tools/usb-probe/` 實機驗證字串描述、握手 `0x11`、資料傳送 `rand_byte ^ 0x02` 與紅燈反應
+- [x] 使用者同意後，以 Zadig 將 `USBDMX512`（目前無 driver）綁定至 `WinUSB`，撰寫 `tools/usb-probe/` 實機驗證字串描述、握手 `0x11`、資料傳送 `rand_byte ^ 0x02` 與幀率（2026-12-22 通過）
+- [ ] 用邏輯分析儀或接燈驗證 DMX 實際輸出值、錯誤 `bRequest` / 非 0 `wIndex` 行為、紅燈反應與 `OUT1` / `OUT2` 鏡像
+
+### 6. WinUSB 實機驗證（2026-12-22，Zadig 2.9 + `tools/usb-probe/probe.py`）
+
+```text
+Status: OK, Class: USBDevice, FriendlyName: USBDMX512, Service: WinUSB, Problem: CM_PROB_NONE
+DeviceDescriptor (18 B): 12 01 10 01 ff 00 00 08 08 20 66 10 05 05 01 02 03 01
+String[0] LangIDs: 04 03 09 04
+String[1] Manufacturer (lang=0x0409): 'Sun-light'
+String[2] Product (lang=0x0409): 'USBDMX512'
+String[3] Serial (lang=0x0409): 'USB-DMX512001'
+ConfigDescriptor (18 B): 09 02 12 00 01 01 00 80 fa 09 04 00 00 00 00 00 00 00
+
+Handshake (bRequest=0x11):
+  rand=0x00 wIndex=0x0044 -> resp=b4 a4 5a 8a [OK]
+  rand=0x3c wIndex=0x3c44 -> resp=88 98 66 b6 [OK]
+  rand=0xa5 wIndex=0xa544 -> resp=11 01 ff 2f [OK]
+  -> 完整 4-byte 公式：[rand ^ 0xB4, rand ^ 0xA4, rand ^ 0x5A, rand ^ 0x8A]
+
+DMX Write (bRequest=rand^0x02):
+  Full 512-byte frame: 19.17 ms
+  Partial write (start_index=4, count=4): succeeded
+  20-frame benchmark: avg=18.99 ms/frame (52.67 fps)
+  100-frame stability: min=17.59 ms, median=19.00 ms, p95=20.05 ms, max=20.68 ms, avg=19.05 ms (52.49 fps)
+  16-byte partial (20 avg): 0.95 ms
+  wrong bRequest (0x02 after rand=0x3c): ACCEPTED (no USB STALL)
+  uDMX-style SetSingleChannel (rand^0x01, len=0): ACCEPTED (no USB STALL)
+```

@@ -8,4 +8,4 @@
 
 | 檔案 | 說明 | 研究紀錄 |
 | --- | --- | --- |
-| — | — | — |
+| [2026-12-23-pattern-d0-d1-12mhz.bin](2026-12-23-pattern-d0-d1-12mhz.bin) | nanoDLA 12 MHz 擷取 `D0`/`D1`（100 ms，已知 512-byte 花樣，1.14 MiB） | [2026-12-23](../../../docs/research/2026-12-23-nanodla-dmx-verification.md) |

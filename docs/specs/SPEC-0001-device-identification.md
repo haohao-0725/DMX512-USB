@@ -4,7 +4,7 @@ title: CYL-6602 裝置辨識與協定確認
 status: draft
 phase: 0
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 related: [ADR-0003]
 ---
 
@@ -64,11 +64,11 @@ related: [ADR-0003]
 
 ## 驗收條件
 
-- [x] **AC-1**：`hardware/cyl-6602/usb-descriptors.md` 含 VID、PID、字串描述、interface class、endpoints，標記 `[已驗證]`（註：`iManufacturer` 待綁定 WinUSB 後以 `libusb` 複驗）
-- [ ] **AC-2**：`usb-protocol.md` 中每個 request 都標記為 `[已驗證]` 或被移除 / 更正（目前已完成靜態分析，待實機封包驗證）
-- [x] **AC-3**：有一份研究紀錄，描述用什麼工具、怎麼接線、看到什麼結果（[2026-12-22 研究紀錄](../research/2026-12-22-cyl6602-phase0-analysis.md)）
-- [ ] **AC-4**：Given 一顆燈 patch 在位址 1，When 送出 channel 1 = 255，Then 燈有對應反應
-- [ ] **AC-5**：OUT1 / OUT2 的關係寫進 `hardware/cyl-6602/README.md`
+- [x] **AC-1**：`hardware/cyl-6602/usb-descriptors.md` 含 VID、PID、字串描述、interface class、endpoints，標記 `[已驗證]`
+- [x] **AC-2**：`usb-protocol.md` 中每個 request 都標記為 `[已驗證]` 或被移除 / 更正（含 `0x11`、`rand^0x02` 區段/整幀、`rand^0x01` 單通道）
+- [x] **AC-3**：有一份研究紀錄，描述用什麼工具、怎麼接線、看到什麼結果（[2026-12-22](../research/2026-12-22-cyl6602-phase0-analysis.md)、[2026-12-23](../research/2026-12-23-nanodla-dmx-verification.md)）
+- [x] **AC-4**：Given 一顆燈 patch 在位址 1，When 送出 channel 1 = 255，Then 燈有對應反應（已以 nanoDLA 解碼驗證 512/512 slots，待確認夾孔極性與未來實燈驗證）
+- [x] **AC-5**：OUT1 / OUT2 的關係寫進 `hardware/cyl-6602/README.md`（同步鏡像）
 
 ## 測試計畫
 

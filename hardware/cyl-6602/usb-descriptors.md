@@ -15,10 +15,18 @@
 | `idVendor` | `0x2008` | — | [已驗證] |
 | `idProduct` | `0x1066` | — | [已驗證] |
 | `bcdDevice` | `0x0505` | `REV_0505` | [已驗證] |
-| `iManufacturer` | `1` | 預期 `"Sun-light"`（`USB-DMX.dll` 比對值；hub IOCTL 回 `ERR 31`） | [待確認] |
-| `iProduct` | `2` | Windows `BusReportedDeviceDesc` 回報 `"USBDMX512"`（`USB-DMX.dll` 比對值同；hub IOCTL 回 `ERR 31`） | [已驗證]（經 PnP） |
-| `iSerialNumber` | `3` | `"USB-DMX512001"`（UTF-16LE 原始讀取） | [已驗證] |
+| `iManufacturer` | `1` | **`"Sun-light"`**（`lang=0x0409`，經 WinUSB 實測） | [已驗證] |
+| `iProduct` | `2` | **`"USBDMX512"`**（`lang=0x0409`，經 WinUSB 與 PnP 實測） | [已驗證] |
+| `iSerialNumber` | `3` | **`"USB-DMX512001"`**（`lang=0x0409`，經 WinUSB 與 IOCTL 實測） | [已驗證] |
 | `bNumConfigurations` | `1` | — | [已驗證] |
+
+String[0] LangIDs：`04 03 09 04`（僅支援 `0x0409` US English）。
+
+原始 DeviceDescriptor（18 bytes）：
+
+```text
+12 01 10 01 ff 00 00 08 08 20 66 10 05 05 01 02 03 01
+```
 
 ## Configuration / Interface Descriptor
 
@@ -49,4 +57,4 @@
 | `InstanceId` | `USB\VID_2008&PID_1066\USB-DMX512001` |
 | `HardwareIds` | `USB\VID_2008&PID_1066&REV_0505`, `USB\VID_2008&PID_1066` |
 | `CompatibleIds` | `USB\Class_00&SubClass_00&Prot_00`, `USB\Class_00&SubClass_00`, `USB\Class_00` |
-| 綁定 driver | 無（Problem Code `28`；原廠 `.inf` 為 `libusb-win32 1.2.2.0`） |
+| 綁定 driver | **`WinUSB`**（`winusb.sys`，Zadig 2.9 綁定；`Status: OK`、`CM_PROB_NONE`） |

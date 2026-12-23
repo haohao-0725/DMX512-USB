@@ -11,7 +11,7 @@
 | USB 身分 | VID `0x2008` / PID `0x1066` / `bcdDevice` `0x0505` / Serial `USB-DMX512001` | [已驗證] [usb-descriptors.md](usb-descriptors.md) |
 | 輸入 | 1 × USB Type-B（Low-Speed USB 1.1，0 endpoint，僅 EP0） | [已驗證] 照片 05、[usb-descriptors.md](usb-descriptors.md) |
 | 輸出 | 2 × XLR 3-pin 母座（DMX OUT1、DMX OUT2），附 PUSH 卡榫；子板版本 `V1.0` | [已驗證] 照片 06、使用者目視確認 |
-| 面板指示燈 | 綠燈接 `5V`（電源燈，插上即亮）；紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（Active-Low 狀態燈） | [已驗證] 照片 04/05、使用者實測 |
+| 面板指示燈 | 綠燈接 `5V`（電源燈，插上即亮）；紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（下 USB 命令時閃一下） | [已驗證] 照片 04/05、使用者實測 |
 | 供電 | USB bus power（descriptor 宣告 500 mA），無外部電源 | [已驗證] 照片、[usb-descriptors.md](usb-descriptors.md) |
 | MCU | Atmel / Microchip ATmega8A，TQFP-32（`ATMEGA8A / U-TH / 354 9L / 23248UV`） | [已驗證] 照片 03 |
 | 時脈 | 12.000 MHz 石英振盪器 | [已驗證] 照片 03 |
@@ -24,10 +24,10 @@
 | 原廠驅動 | `libusb-win32 1.2.2.0`（2010 年，無簽章）；**本機已改綁 Windows 內建 `WinUSB`** | [已驗證] Zadig 2.9 綁定完成 |
 
 > [!WARNING]
-> 原廠文件宣稱「光電隔離」，但實測 **6N137 兩側共 VCC / 共 GND 且無隔離電源模組**，實際上沒有電氣隔離；正式演出建議在輸出端外接 DMX 光電隔離分配器。
+> 本機已知硬體限制：**無實際電氣隔離**（6N137 兩側共 VCC / 共 GND 且無隔離電源模組）；正式演出建議在輸出端外接 DMX 光電隔離分配器。
 
 > [!NOTE]
-> 經第三次含孔間電阻複測（`2↔3 = 140 Ω`），**XLR 1 / 2 / 3 確認為標準 DMX512 排列**（`1=GND`、`2=Data−`、`3=Data+`），先前誤將正/背面 `1`、`2` 記反；無須反接。
+> 原裝接法因排線 `Data−/GND/Data+` 對應子板 `3-1-2` 而導致極性反相；**已於 2026-12-23 對調兩條排線各自的左 / 右端子（不動中間 `GND`）並複驗通過**（`OUT2` `99.994%`、`OUT1` `99.995%` 互補，標準 DMX512 正相 `XLR 3 / Data+`、反相 `XLR 2 / Data−`、`0` errors、`0` glitches）。
 
 ## 文件索引
 
@@ -50,6 +50,7 @@
 - [x] 原廠驅動類型與協定靜態分析 → `libusb-win32 1.2.2.0`（無簽章）、握手 `0x11` + `rand_byte ^ 0x02`
 - [x] **確認 XLR 1 / 2 / 3 接腳對應** → **標準 DMX512 XLR-3**（`1=GND, 2=Data−, 3=Data+`；`2↔3 = 140 Ω`）
 - [x] **確認綠 / 紅 LED 硬體接法** → 綠燈接 `5V`（電源燈）、紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`
-- [x] **綁定 WinUSB 並完成 nanoDLA 閉環驗證** → ANSI E1.11 時序全過（`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots）、`OUT1`/`OUT2` 同步鏡像、紅燈可正常亮起
-- [ ] 確認 nanoDLA `D0`/`D1` 夾的是 `XLR 2` 還是 `XLR 3`（複核輸出極性）、補記紅燈亮滅時機
-- [ ] （選做）示波器確認 `~417 ns` 轉態毛刺與 `6-pin ISP` 接腳順序
+- [x] **綁定 WinUSB 並完成 nanoDLA 閉環驗證** → ANSI E1.11 時序全過（`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots）、`OUT1`/`OUT2` 同步鏡像、紅燈下 cmd 時閃一下
+- [x] **確認輸出極性與差動健康度** → `OUT1`（`99.994%`）與 `OUT2`（`99.58%`）排線差動輸出皆健康，但**原裝極性反相**（排線 `Data−/GND/Data+` 對應子板 `3-1-2`）
+- [x] **對調兩條排線左 ↔ 右端子並複驗** → `OUT2`（`99.994%`）與 `OUT1`（`99.995%`）皆已符合標準 DMX512 極性（`0` errors、`0` glitches）
+- [ ] （選做）插回 `V1.0` 子板後，從 XLR 正面再確認一次輸出與 `OUT1 Pin 7` DC 電壓、示波器波形與 `6-pin ISP` 接腳順序

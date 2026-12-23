@@ -1,7 +1,7 @@
 ---
 date: 2026-12-23
 topic: nanoDLA 擷取與 DMX512 閉環驗證
-status: open
+status: concluded
 related: [SPEC-0001, 2026-12-22-cyl6602-phase0-analysis]
 ---
 
@@ -84,12 +84,49 @@ D1 (deglitch=1us) [inverted]:
   - `bRequest = rand_byte ^ 0x01`（uDMX `SetSingleChannel`）：**實測有效**（可單獨改寫指定 channel）。
   - 錯誤 `bRequest`：韌體默默忽略（不改動輸出、不 STALL）。
   - 無 USB 流量時，AVR 韌體會自主持續刷新最後的 DMX 畫面。
-- [已驗證] 紅燈在測試送資料時可正常亮起（亮滅時機細節待補記）。
-- [待確認] **`D0` / `D1` 極性為反相（`raw_high = 81.8%`）**：請確認夾子目前是接在 `XLR 2 (B / Data−)`（若接 `2` 則完全正常），還是接在 `XLR 3 (A / Data+)`（若是接 `3`，代表輸出極性反相，須進一步排查）。
-- [待確認] 12 MHz 單端擷取在轉態緣出現 `~417 ns` 短毛刺（`D1` 多於 `D0`），推測為空載飛線振鈴跨過邏輯分析儀閾值；日後可用示波器確認類比波形。
+- [已驗證] 紅燈在下 USB 命令時會閃一下（`ATmega8A Pin 23 / PC0` TX 活動指示燈）。
+- [已驗證] **兩口排線（`OUT1` / `OUT2`）的差動訊號皆完全健康，但原裝接法極性反相**：
+  - 兩條 3-pin 排線順序完全一致（左 / 中 / 右）：**`左 = Data− (反相)`、`中 = GND`、`右 = Data+ (正相)`**。
+  - `V1.0` 子板排座順序（左 / 中 / 右）為 **`3 - 1 - 2`**，因此原裝插回會變 `XLR 3 = Data−`、`XLR 1 = GND`、`XLR 2 = Data+`（極性反相）。
+  - **修正方式**：把兩條排線各自的「左 ↔ 右」端子對調（中間 `GND` 不動）。
+- [已驗證] **`OUT1` 拔除子板後實測完全健康（`99.993%–99.994%` 互補）**，`OUT2` 為 `99.575%–99.580%` 互補；先前 `OUT1 Pin 7 = 0.38 V` 可能是量測誤差或子板端異常 `[待複測：插回子板前後各量一次 Pin 7 DC 電壓確認]`。
+- [推測] 12 MHz 單端擷取在轉態緣出現 `~417 ns` 短毛刺（`D1` 多於 `D0`），為空載飛線振鈴跨過邏輯分析儀閾值；日後可用示波器確認類比波形。
+
+### 3. 極性與差動輸出最終確認（2026-12-23，電表直流電壓 + 排線第 1/3 孔掃描）
+
+| 晶片 | `Pin 8 (VCC)` | `Pin 4 (D)` | `Pin 6 (A / XLR 3)` | `Pin 7 (B / XLR 2)` | 診斷 |
+| --- | --- | --- | --- | --- | --- |
+| `OUT1`（`#1`） | `5.00 V` | **`4.00 V`**（`81.8%`） | `3.02 V` | **`0.38 V`** | `Pin 7 (B)` 驅動異常偏低 |
+| `OUT2`（`#2`） | `5.02 V` | *(同源)* | `3.35 V` | **`1.54 V`** | 差動輸出健康 |
+
+```text
+OUT2 (left=D0, mid=GND, right=D1):
+  ALL 0x00: LEFT=81.76% [INV]  | RIGHT=18.25% [NORM] | D0==NOT D1: 99.575%
+  ALL 0xFF: LEFT= 9.56% [INV]  | RIGHT=90.45% [NORM] | D0==NOT D1: 99.580%
+
+OUT1 (left=D0, mid=GND, right=D1, daughterboard unplugged):
+  ALL 0x00: LEFT=81.78% [INV]  | RIGHT=18.22% [NORM] | D0==NOT D1: 99.993%
+            RIGHT normal BREAK=108.5us MAB=23.5us SC=0x0 ferr=0
+  ALL 0xFF: LEFT= 9.58% [INV]  | RIGHT=90.43% [NORM] | D0==NOT D1: 99.994%
+```
 
 ## 後續
 
-- [ ] 使用者確認 `D0` / `D1` 夾的是 `XLR 2` 還是 `XLR 3`，以及紅燈在 blackout 前後的亮滅行為
-- [ ] 回寫更新 `hardware/cyl-6602/`、`SPEC-0001`、`roadmap.md`
-- [ ] （選做）以示波器觀察空載與接燈時 `XLR 2/3` 類比上升緣
+- [x] 確認 `OUT2` 差動對互補與反相極性
+- [x] 確認紅燈行為（下 cmd 時閃一下）
+- [x] （硬體修復）將兩條排線各自的「左 ↔ 右」端子對調（不動中間 `GND`），並複驗 `OUT2`（`99.994%`）與另一組排線（`99.995%`）皆已變為標準 DMX512（`D0 / XLR 3` 正相、`D1 / XLR 2` 反相、`BREAK=107.0 µs`、`MAB=23.5 µs`、`44.04 fps`、`0` errors、`0` glitches）
+- [ ] （選做）插回 `V1.0` 子板後，從正面 `XLR 3` 複測確認無異常（並順手複測 `OUT1 Pin 7` DC 電壓）
+
+### 4. 排線極性修復後複驗（2026-12-23）
+
+```text
+OUT2 swapped (left=D0->XLR3, mid=GND->XLR1, right=D1->XLR2):
+  ALL 0x00: D0=18.23% [NORM] | D1=81.77% [INV] | D0==NOT D1: 99.994%
+  ALL 0xFF: D0=90.45% [NORM] | D1= 9.56% [INV] | D0==NOT D1: 99.994%
+  PATTERN:  BREAK=107.0-108.5us MAB=23.2-23.5us 44.04fps SC=0x0 ferr=0 glitches=0 ALL PASS
+
+OUT1 swapped (left=D0->XLR3, mid=GND->XLR1, right=D1->XLR2):
+  ALL 0x00: D0=18.22% [NORM] | D1=81.79% [INV] | D0==NOT D1: 99.995%
+  ALL 0xFF: D0=90.43% [NORM] | D1= 9.58% [INV] | D0==NOT D1: 99.995%
+  PATTERN:  BREAK=107.0us MAB=23.5us 44.04fps SC=0x0 ferr=0 glitches=0 ALL PASS (edges 6832 vs 6832)
+```

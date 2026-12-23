@@ -23,4 +23,4 @@
 
 | ID | 標題 | 狀態 | Phase |
 | --- | --- | --- | --- |
-| [SPEC-0001](SPEC-0001-device-identification.md) | CYL-6602 裝置辨識與協定確認 | draft | 0 |
+| [SPEC-0001](SPEC-0001-device-identification.md) | CYL-6602 裝置辨識與協定確認 | done | 0 |

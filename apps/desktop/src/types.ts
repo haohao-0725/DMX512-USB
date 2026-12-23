@@ -175,6 +175,7 @@ export interface FixturePlacement {
   z: number;
   yawDeg: number;
   pitchDeg: number;
+  visible?: boolean;
 }
 
 export interface StageLayout {

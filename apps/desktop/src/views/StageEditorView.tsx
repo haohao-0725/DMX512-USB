@@ -38,6 +38,7 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
         z: 0,
         yawDeg: 0,
         pitchDeg: 0,
+        visible: true,
       })
     : null;
 
@@ -46,6 +47,24 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
     onCommand({
       type: 'upsertFixturePlacement',
       placement: { ...placement, ...patchFields },
+    });
+  };
+
+  const batchSetVisibility = (predicate: (idx: number) => boolean) => {
+    show.patch.forEach((p, idx) => {
+      const current = stage.placements.find((pl) => pl.fixtureId === p.id) ?? {
+        fixtureId: p.id,
+        x: ((idx % 4) - 1.5) * 1.4,
+        y: 2.8,
+        z: 0,
+        yawDeg: 0,
+        pitchDeg: 0,
+        visible: true,
+      };
+      onCommand({
+        type: 'upsertFixturePlacement',
+        placement: { ...current, visible: predicate(idx) },
+      });
     });
   };
 
@@ -145,7 +164,32 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
         <div className="flex flex-col gap-4 min-w-0">
           {/* Fixture Placement Controls */}
           <section className="surface-card p-4 flex flex-col gap-3">
-            <h3 className="text-sm font-semibold text-[#ededed]">燈具自由擺放座標</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#ededed]">燈具自由擺放與顯示</h3>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => batchSetVisibility((idx) => idx < 4)}
+                  className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.08)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+                >
+                  僅前 4 燈
+                </button>
+                <button
+                  type="button"
+                  onClick={() => batchSetVisibility(() => true)}
+                  className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.08)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+                >
+                  全顯示
+                </button>
+                <button
+                  type="button"
+                  onClick={() => batchSetVisibility(() => false)}
+                  className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.08)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+                >
+                  全隱藏
+                </button>
+              </div>
+            </div>
             {show.patch.length === 0 ? (
               <p className="text-xs text-[#85858b]">尚未 Patch 任何燈具，請先到「燈庫與 Patch」新增。</p>
             ) : (
@@ -155,15 +199,28 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                   onChange={(e) => setSelectedFixtureId(e.target.value)}
                   className="h-9 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2.5 text-sm text-[#ededed]"
                 >
-                  {show.patch.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}（位址 {p.address}）
-                    </option>
-                  ))}
+                  {show.patch.map((p) => {
+                    const pl = stage.placements.find((x) => x.fixtureId === p.id);
+                    const hidden = pl?.visible === false;
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {p.name}（位址 {p.address}）{hidden ? ' — 隱藏' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
 
                 {placement ? (
                   <div className="grid grid-cols-1 gap-2.5 text-xs">
+                    <label className="inline-flex items-center gap-2 text-[#ededed] cursor-pointer select-none py-0.5">
+                      <input
+                        type="checkbox"
+                        checked={placement.visible !== false}
+                        onChange={(e) => updatePlacement({ visible: e.target.checked })}
+                        className="accent-[#d9922e] h-4 w-4 cursor-pointer"
+                      />
+                      <span>在 3D 舞台場景中顯示這顆燈具</span>
+                    </label>
                     {(
                       [
                         { key: 'x', label: '左右位置 X (m)', min: -7, max: 7, step: 0.1 },

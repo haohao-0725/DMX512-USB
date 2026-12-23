@@ -51,6 +51,13 @@ pub struct FixturePlacement {
     /// Pitch angle in degrees (`0` = straight down, positive tilts toward audience / +Z).
     #[serde(default)]
     pub pitch_deg: f32,
+    /// Controls whether this patched fixture is rendered in the 3D preview.
+    #[serde(default = "default_visible")]
+    pub visible: bool,
+}
+
+const fn default_visible() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,6 +134,7 @@ impl StageLayout {
                     z: 0.6,
                     yaw_deg: 22.0,
                     pitch_deg: -28.0,
+                    visible: true,
                 });
             } else if idx < 4 {
                 // Right tripod bar: two fixtures mounted side by side.
@@ -139,9 +147,10 @@ impl StageLayout {
                     z: 0.6,
                     yaw_deg: -22.0,
                     pitch_deg: -28.0,
+                    visible: true,
                 });
             } else {
-                // Extra patched fixtures line up neatly across rear stage floor/bar so nothing disappears.
+                // Extra patched fixtures start hidden in the 4-light tripod preset so the stage stays clean.
                 let extra_count = patch.len().saturating_sub(4);
                 let extra_idx = idx - 4;
                 placements.push(FixturePlacement {
@@ -152,6 +161,7 @@ impl StageLayout {
                     z: -2.2,
                     yaw_deg: 0.0,
                     pitch_deg: 18.0,
+                    visible: false,
                 });
             }
         }
@@ -225,6 +235,7 @@ impl StageLayout {
                 z: 2.6,
                 yaw_deg: 0.0,
                 pitch_deg: -24.0,
+                visible: true,
             });
         }
         for (idx, p) in pars.iter().enumerate() {
@@ -236,6 +247,7 @@ impl StageLayout {
                 z: -2.5,
                 yaw_deg: 0.0,
                 pitch_deg: 16.0,
+                visible: true,
             });
         }
         for (idx, p) in others.iter().enumerate() {
@@ -252,6 +264,7 @@ impl StageLayout {
                 z: -1.4,
                 yaw_deg: 0.0,
                 pitch_deg: 0.0,
+                visible: true,
             });
         }
 
@@ -293,6 +306,7 @@ impl StageLayout {
                 z: 0.0,
                 yaw_deg: 0.0,
                 pitch_deg: 0.0,
+                visible: true,
             });
         }
     }

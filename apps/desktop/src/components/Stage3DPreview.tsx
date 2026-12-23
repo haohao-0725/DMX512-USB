@@ -20,18 +20,19 @@ const COLOR_WHEEL_HEX: { max: number; hex: number }[] = [
   { max: 59, hex: 0xe08030 },
 ];
 
+const BEAM_BASE_CONE_LEN = 6.2;
+
 interface RigNode {
   patch: PatchedFixture;
   category: 'wash' | 'par' | 'moving-head' | 'other';
+  coneMesh: THREE.Mesh;
   coneMat: THREE.MeshBasicMaterial;
   spotMesh: THREE.Mesh;
   spotMat: THREE.MeshBasicMaterial;
   lensMats: THREE.MeshBasicMaterial[];
+  aimObject: THREE.Object3D;
   panPivot?: THREE.Group;
   tiltPivot?: THREE.Group;
-  basePos: THREE.Vector3;
-  baseYaw: number;
-  basePitch: number;
 }
 
 function slotAt(channels: number[], address: number, offset: number): number {
@@ -39,6 +40,24 @@ function slotAt(channels: number[], address: number, offset: number): number {
 }
 
 const DEG2RAD = Math.PI / 180;
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const LOCAL_BEAM_DIR = new THREE.Vector3(0, -1, 0);
+
+/** Creates a cylinder strut stretching accurately between two 3D points `a` and `b`. */
+function createStrut(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  radius: number,
+  mat: THREE.Material,
+): THREE.Mesh {
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  const geo = new THREE.CylinderGeometry(radius, radius, len, 10);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(UP_AXIS, dir.normalize());
+  return mesh;
+}
 
 export function Stage3DPreview({
   stage,
@@ -60,14 +79,26 @@ export function Stage3DPreview({
   patchRef.current = patch;
   libraryRef.current = library;
 
-  // Rebuild WebGL scene ONLY when the physical layout or fixture list changes —
-  // NOT on every WebSocket DMX frame during timeline playback (fixes camera lock!).
+  const visibleCount = useMemo(() => {
+    const map = new Map(stage.placements.map((pl) => [pl.fixtureId, pl.visible !== false]));
+    return patch.filter((p) => map.get(p.id) ?? true).length;
+  }, [stage.placements, patch]);
+
+  // Rebuild WebGL scene strictly when layout, coordinates, or visibility flags change.
   const layoutKey = useMemo(() => {
     return JSON.stringify({
       w: stage.stageWidth,
       d: stage.stageDepth,
       s: stage.supports.map((s) => [s.id, s.kind, s.x, s.y, s.z, s.rotationYDeg, s.width, s.height]),
-      p: stage.placements.map((pl) => [pl.fixtureId, pl.x, pl.y, pl.z, pl.yawDeg, pl.pitchDeg]),
+      p: stage.placements.map((pl) => [
+        pl.fixtureId,
+        pl.x,
+        pl.y,
+        pl.z,
+        pl.yawDeg,
+        pl.pitchDeg,
+        pl.visible !== false,
+      ]),
       f: patch.map((p) => [p.id, p.fixtureId, p.address]),
     });
   }, [stage, patch]);
@@ -77,31 +108,30 @@ export function Stage3DPreview({
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
     if (preset === 'audience' || preset === 'reset') {
-      cam.position.set(0, 4.2, 10.6);
-      ctrl.target.set(0, 1.8, -0.2);
+      cam.position.set(0, 4.0, 10.6);
+      ctrl.target.set(0, 1.6, -0.2);
     } else if (preset === 'top') {
       cam.position.set(0, 12.2, 1.2);
       ctrl.target.set(0, 0, 0);
     } else if (preset === 'side') {
-      cam.position.set(10.8, 3.4, 0.5);
-      ctrl.target.set(0, 1.8, -0.2);
+      cam.position.set(10.8, 3.2, 0.5);
+      ctrl.target.set(0, 1.6, -0.2);
     }
     ctrl.update();
   };
 
-  // Mount WebGLRenderer & OrbitControls ONCE (never destroyed on layout or DMX updates!).
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0f0f10);
-    scene.fog = new THREE.Fog(0x0f0f10, 18, 34);
+    scene.fog = new THREE.Fog(0x0f0f10, 20, 38);
 
     const width = container.clientWidth || 640;
     const height = container.clientHeight || 360;
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 60);
-    camera.position.set(0, 4.2, 10.6);
+    camera.position.set(0, 4.0, 10.6);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
@@ -113,26 +143,28 @@ export function Stage3DPreview({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.target.set(0, 1.8, -0.2);
+    controls.target.set(0, 1.6, -0.2);
     controls.minDistance = 3;
     controls.maxDistance = 26;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
     controlsRef.current = controls;
 
-    scene.add(new THREE.AmbientLight(0xd4d4d8, 0.6));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 0.35);
-    keyLight.position.set(4, 10, 8);
+    // Brighter neutral stage work lights so silver aluminum stands stay clearly readable.
+    scene.add(new THREE.AmbientLight(0xe4e4e7, 0.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.65);
+    keyLight.position.set(5, 11, 8);
     scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0xc8ccd6, 0.3);
+    fillLight.position.set(-6, 5, -5);
+    scene.add(fillLight);
 
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
 
     const rigNodesRef: { current: RigNode[] } = { current: [] };
 
-    // Store rebuild hook on container element dataset via closure ref.
     (container as HTMLDivElement & { __rebuild?: () => void }).__rebuild = () => {
-      // Clear previous dynamic geometries/materials cleanly.
       while (dynamicGroup.children.length > 0) {
         const obj = dynamicGroup.children.pop()!;
         dynamicGroup.remove(obj);
@@ -147,7 +179,7 @@ export function Stage3DPreview({
       // Stage floor & subtle grid
       const floor = new THREE.Mesh(
         new THREE.PlaneGeometry(st.stageWidth, st.stageDepth),
-        new THREE.MeshStandardMaterial({ color: 0x19191b, roughness: 0.9, metalness: 0.05 }),
+        new THREE.MeshStandardMaterial({ color: 0x1e1e21, roughness: 0.9, metalness: 0.05 }),
       );
       floor.rotation.x = -Math.PI / 2;
       dynamicGroup.add(floor);
@@ -155,8 +187,8 @@ export function Stage3DPreview({
       const grid = new THREE.GridHelper(
         Math.max(st.stageWidth, st.stageDepth),
         Math.round(Math.max(st.stageWidth, st.stageDepth)),
-        0x2e2e32,
-        0x222225,
+        0x3e4047,
+        0x2a2b30,
       );
       grid.position.y = 0.01;
       dynamicGroup.add(grid);
@@ -164,71 +196,90 @@ export function Stage3DPreview({
       // Rear backdrop curtain
       const backdrop = new THREE.Mesh(
         new THREE.PlaneGeometry(st.stageWidth, 5.2),
-        new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 1 }),
+        new THREE.MeshStandardMaterial({ color: 0x141417, roughness: 1 }),
       );
       backdrop.position.set(0, 2.6, -st.stageDepth / 2);
       dynamicGroup.add(backdrop);
 
-      const metalMat = new THREE.MeshStandardMaterial({
-        color: 0x56565f,
-        roughness: 0.45,
-        metalness: 0.65,
+      // Brighter brushed-aluminum stands & clamps so tripod/truss silhouettes read cleanly.
+      const trussMat = new THREE.MeshStandardMaterial({
+        color: 0xaab0bc,
+        roughness: 0.35,
+        metalness: 0.55,
       });
-      const darkMetalMat = new THREE.MeshStandardMaterial({
-        color: 0x2c2c31,
-        roughness: 0.55,
+      const standMat = new THREE.MeshStandardMaterial({
+        color: 0x858b96,
+        roughness: 0.4,
         metalness: 0.45,
       });
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x454952,
+        roughness: 0.5,
+        metalness: 0.35,
+      });
 
-      // Render custom stage supports (tripod T-bars, trusses, floor bases)
       for (const sup of st.supports) {
         const g = new THREE.Group();
         g.position.set(sup.x, 0, sup.z);
         g.rotation.y = sup.rotationYDeg * DEG2RAD;
 
         if (sup.kind === 'tripod') {
-          // Center pole
+          // Center vertical mast
           const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.032, 0.038, sup.height, 10),
-            darkMetalMat,
+            new THREE.CylinderGeometry(0.036, 0.042, sup.height, 12),
+            standMat,
           );
           pole.position.y = sup.height / 2;
           g.add(pole);
 
-          // Three angled tripod legs
+          // Collars where legs attach and spread
+          const hubY = Math.min(0.95, sup.height * 0.34);
+          const spreaderY = hubY * 0.36;
+          const legRadius = 0.68;
+          const hubPt = new THREE.Vector3(0, hubY, 0);
+          const spreaderPt = new THREE.Vector3(0, spreaderY, 0);
+
+          const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.1, 12), trussMat);
+          collar.position.copy(hubPt);
+          g.add(collar);
+
+          // Three properly downward-splayed tripod legs reaching y=0 floor + spreader struts.
           for (let i = 0; i < 3; i++) {
-            const angle = (i * Math.PI * 2) / 3;
-            const leg = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.022, 0.022, 1.05, 8),
-              darkMetalMat,
+            const angle = (i * Math.PI * 2) / 3 + Math.PI / 6;
+            const footPt = new THREE.Vector3(
+              Math.sin(angle) * legRadius,
+              0,
+              Math.cos(angle) * legRadius,
             );
-            leg.position.set(Math.sin(angle) * 0.36, 0.36, Math.cos(angle) * 0.36);
-            leg.rotation.z = -Math.sin(angle) * 0.72;
-            leg.rotation.x = Math.cos(angle) * 0.72;
-            g.add(leg);
+            g.add(createStrut(hubPt, footPt, 0.026, standMat));
+            const midLegPt = hubPt.clone().lerp(footPt, 0.52);
+            g.add(createStrut(spreaderPt, midLegPt, 0.015, trussMat));
           }
 
-          // Top T-bar holding fixtures
-          const bar = new THREE.Mesh(new THREE.BoxGeometry(sup.width, 0.06, 0.06), metalMat);
+          // Top T-bar crossbeam
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(sup.width, 0.065, 0.065), trussMat);
           bar.position.y = sup.height;
           g.add(bar);
         } else if (sup.kind === 'truss') {
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(sup.width, 0.16, 0.16), metalMat);
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(sup.width, 0.18, 0.18), trussMat);
           beam.position.y = sup.height;
           g.add(beam);
           const half = sup.width / 2;
           for (const side of [-half, half]) {
             const tower = new THREE.Mesh(
-              new THREE.BoxGeometry(0.14, sup.height, 0.14),
-              metalMat,
+              new THREE.BoxGeometry(0.16, sup.height, 0.16),
+              trussMat,
             );
             tower.position.set(side, sup.height / 2, 0);
             g.add(tower);
+            const plate = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.55), standMat);
+            plate.position.set(side, 0.03, 0);
+            g.add(plate);
           }
         } else {
           const base = new THREE.Mesh(
             new THREE.BoxGeometry(Math.max(0.5, sup.width), 0.1, 0.5),
-            darkMetalMat,
+            standMat,
           );
           base.position.y = 0.05;
           g.add(base);
@@ -236,24 +287,31 @@ export function Stage3DPreview({
         dynamicGroup.add(g);
       }
 
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: 0x26262a,
-        roughness: 0.6,
-        metalness: 0.35,
-      });
-
       const placementMap = new Map(st.placements.map((pl) => [pl.fixtureId, pl]));
       const washConeGeo = new THREE.ConeGeometry(1.3, 5.2, 18, 1, true);
       washConeGeo.translate(0, -2.6, 0);
       const parConeGeo = new THREE.ConeGeometry(1.0, 4.8, 16, 1, true);
       parConeGeo.translate(0, -2.4, 0);
-      const beamConeGeo = new THREE.ConeGeometry(0.4, 6.2, 18, 1, true);
-      beamConeGeo.translate(0, -3.1, 0);
+      const beamConeGeo = new THREE.ConeGeometry(0.38, BEAM_BASE_CONE_LEN, 20, 1, true);
+      beamConeGeo.translate(0, -BEAM_BASE_CONE_LEN / 2, 0);
       const boxGeo = new THREE.BoxGeometry(0.32, 0.24, 0.28);
       const lensDotGeo = new THREE.CircleGeometry(0.036, 12);
-      const floorSpotGeo = new THREE.CircleGeometry(1.05, 18).rotateX(-Math.PI / 2);
+      const floorSpotGeo = new THREE.CircleGeometry(0.95, 20).rotateX(-Math.PI / 2);
 
       pf.forEach((p, idx) => {
+        const pl = placementMap.get(p.id) ?? {
+          fixtureId: p.id,
+          x: ((idx % 4) - 1.5) * 1.6,
+          y: 2.8,
+          z: 0,
+          yawDeg: 0,
+          pitchDeg: 0,
+          visible: true,
+        };
+        if (pl.visible === false) {
+          return;
+        }
+
         const def = defMap.get(p.fixtureId);
         const cat =
           def?.category === 'wash'
@@ -263,15 +321,6 @@ export function Stage3DPreview({
               : def?.category === 'moving-head'
                 ? 'moving-head'
                 : 'other';
-
-        const pl = placementMap.get(p.id) ?? {
-          fixtureId: p.id,
-          x: ((idx % 4) - 1.5) * 1.6,
-          y: 2.8,
-          z: 0,
-          yawDeg: 0,
-          pitchDeg: 0,
-        };
 
         const root = new THREE.Group();
         root.position.set(pl.x, pl.y, pl.z);
@@ -303,9 +352,10 @@ export function Stage3DPreview({
             depthWrite: false,
             side: THREE.DoubleSide,
           });
-          tiltPivot.add(new THREE.Mesh(beamConeGeo, coneMat));
+          const coneMesh = new THREE.Mesh(beamConeGeo, coneMat);
+          tiltPivot.add(coneMesh);
 
-          const lensMat = new THREE.MeshBasicMaterial({ color: 0x3f3f46 });
+          const lensMat = new THREE.MeshBasicMaterial({ color: 0x52525b });
           const lens = new THREE.Mesh(new THREE.CircleGeometry(0.1, 14), lensMat);
           lens.rotation.x = Math.PI / 2;
           lens.position.y = -0.3;
@@ -323,24 +373,23 @@ export function Stage3DPreview({
             depthWrite: false,
           });
           const spotMesh = new THREE.Mesh(
-            new THREE.CircleGeometry(0.5, 16).rotateX(-Math.PI / 2),
+            new THREE.CircleGeometry(0.48, 20).rotateX(-Math.PI / 2),
             spotMat,
           );
-          spotMesh.position.set(pl.x, 0.025, pl.z);
+          spotMesh.visible = false;
           dynamicGroup.add(spotMesh);
 
           rigNodesRef.current.push({
             patch: p,
             category: 'moving-head',
+            coneMesh,
             coneMat,
             spotMesh,
             spotMat,
             lensMats: [lensMat],
+            aimObject: tiltPivot,
             panPivot,
             tiltPivot,
-            basePos: new THREE.Vector3(pl.x, pl.y, pl.z),
-            baseYaw: pl.yawDeg * DEG2RAD,
-            basePitch: pl.pitchDeg * DEG2RAD,
           });
         } else {
           root.add(new THREE.Mesh(boxGeo, bodyMat));
@@ -353,12 +402,13 @@ export function Stage3DPreview({
             depthWrite: false,
             side: THREE.DoubleSide,
           });
-          root.add(new THREE.Mesh(coneGeo, coneMat));
+          const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+          root.add(coneMesh);
 
           const lensMats: THREE.MeshBasicMaterial[] = [];
           if (cat === 'par') {
             for (const ox of [-0.09, -0.03, 0.03, 0.09]) {
-              const lm = new THREE.MeshBasicMaterial({ color: 0x26262a });
+              const lm = new THREE.MeshBasicMaterial({ color: 0x35373e });
               const dot = new THREE.Mesh(lensDotGeo, lm);
               dot.rotation.x = Math.PI / 2;
               dot.position.set(ox, -0.125, 0);
@@ -366,7 +416,7 @@ export function Stage3DPreview({
               lensMats.push(lm);
             }
           } else {
-            const lm = new THREE.MeshBasicMaterial({ color: 0x3f3f46 });
+            const lm = new THREE.MeshBasicMaterial({ color: 0x52525b });
             const lens = new THREE.Mesh(new THREE.CircleGeometry(0.09, 14), lm);
             lens.rotation.x = Math.PI / 2;
             lens.position.y = -0.13;
@@ -383,26 +433,18 @@ export function Stage3DPreview({
             depthWrite: false,
           });
           const spotMesh = new THREE.Mesh(floorSpotGeo, spotMat);
-          // Project aim point onto y=0 floor plane
-          const dir = new THREE.Vector3(0, -1, 0).applyEuler(root.rotation);
-          const t = dir.y < -0.05 ? pl.y / -dir.y : 2.0;
-          spotMesh.position.set(
-            Math.max(-st.stageWidth / 2, Math.min(st.stageWidth / 2, pl.x + dir.x * t)),
-            0.02,
-            Math.max(-st.stageDepth / 2, Math.min(st.stageDepth / 2, pl.z + dir.z * t)),
-          );
+          spotMesh.visible = false;
           dynamicGroup.add(spotMesh);
 
           rigNodesRef.current.push({
             patch: p,
             category: cat,
+            coneMesh,
             coneMat,
             spotMesh,
             spotMat,
             lensMats,
-            basePos: new THREE.Vector3(pl.x, pl.y, pl.z),
-            baseYaw: pl.yawDeg * DEG2RAD,
-            basePitch: pl.pitchDeg * DEG2RAD,
+            aimObject: root,
           });
         }
       });
@@ -423,6 +465,43 @@ export function Stage3DPreview({
     });
     resizeObserver.observe(container);
 
+    const tmpOrigin = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpDir = new THREE.Vector3();
+
+    /** Projects exact world-space ray of a fixture lens onto the stage floor (y = 0). */
+    const alignFloorSpot = (node: RigNode, level: number, scaleCone: boolean) => {
+      node.aimObject.updateWorldMatrix(true, false);
+      node.aimObject.getWorldPosition(tmpOrigin);
+      node.aimObject.getWorldQuaternion(tmpQuat);
+      tmpDir.copy(LOCAL_BEAM_DIR).applyQuaternion(tmpQuat).normalize();
+
+      if (tmpDir.y < -0.05 && tmpOrigin.y > 0.05) {
+        const t = -tmpOrigin.y / tmpDir.y;
+        const hitX = tmpOrigin.x + tmpDir.x * t;
+        const hitZ = tmpOrigin.z + tmpDir.z * t;
+        const st = stageRef.current;
+        const onFloor =
+          t > 0 &&
+          t < 24 &&
+          Math.abs(hitX) <= st.stageWidth / 2 + 1.2 &&
+          Math.abs(hitZ) <= st.stageDepth / 2 + 1.2;
+
+        if (scaleCone) {
+          node.coneMesh.scale.set(1, Math.max(0.2, Math.min(2.2, t / BEAM_BASE_CONE_LEN)), 1);
+        }
+        node.spotMesh.visible = onFloor && level > 0.01;
+        if (node.spotMesh.visible) {
+          node.spotMesh.position.set(hitX, 0.025, hitZ);
+        }
+      } else {
+        if (scaleCone) {
+          node.coneMesh.scale.set(1, 1, 1);
+        }
+        node.spotMesh.visible = false;
+      }
+    };
+
     let rafId = 0;
     const render = (now: number) => {
       const ch = channelsRef.current;
@@ -433,12 +512,13 @@ export function Stage3DPreview({
           const gate =
             strobe >= 8 ? (Math.sin(now * (0.015 + (strobe / 255) * 0.08)) > 0 ? 1 : 0.08) : 1;
           const level = dim * gate;
-          node.coneMat.opacity = level * 0.25;
+          node.coneMat.opacity = level * 0.26;
           node.spotMat.opacity = level * 0.36;
+          alignFloorSpot(node, level, false);
           node.lensMats[0]?.color.setRGB(
-            0.2 + level * 0.75,
-            0.2 + level * 0.65,
-            0.2 + level * 0.42,
+            0.25 + level * 0.72,
+            0.25 + level * 0.62,
+            0.25 + level * 0.4,
           );
         } else if (node.category === 'par') {
           const dim = slotAt(ch, node.patch.address, 1) / 255;
@@ -458,15 +538,16 @@ export function Stage3DPreview({
           node.coneMat.opacity = level * lum * 0.28;
           node.spotMat.color.setRGB(mr, mg, mb);
           node.spotMat.opacity = level * lum * 0.42;
+          alignFloorSpot(node, level * lum, false);
 
           if (node.lensMats.length === 4) {
-            node.lensMats[0].color.setRGB(0.12 + r * level * 0.88, 0.08, 0.08);
-            node.lensMats[1].color.setRGB(0.08, 0.12 + g * level * 0.88, 0.08);
-            node.lensMats[2].color.setRGB(0.08, 0.1, 0.12 + b * level * 0.88);
+            node.lensMats[0].color.setRGB(0.16 + r * level * 0.84, 0.1, 0.1);
+            node.lensMats[1].color.setRGB(0.1, 0.16 + g * level * 0.84, 0.1);
+            node.lensMats[2].color.setRGB(0.1, 0.12, 0.16 + b * level * 0.84);
             node.lensMats[3].color.setRGB(
-              0.12 + w * level * 0.88,
-              0.12 + w * level * 0.88,
-              0.12 + w * level * 0.84,
+              0.16 + w * level * 0.84,
+              0.16 + w * level * 0.84,
+              0.16 + w * level * 0.8,
             );
           }
         } else if (node.category === 'moving-head' && node.panPivot && node.tiltPivot) {
@@ -491,16 +572,12 @@ export function Stage3DPreview({
           node.panPivot.rotation.y = panNorm * Math.PI * 1.4;
           node.tiltPivot.rotation.x = tiltNorm * Math.PI * 0.75;
           node.coneMat.color.setHex(wheelHex);
-          node.coneMat.opacity = level * 0.36;
-          node.lensMats[0]?.color.setHex(level > 0.02 ? wheelHex : 0x26262a);
-
-          const totalYaw = node.baseYaw + node.panPivot.rotation.y;
-          const totalTilt = node.basePitch + node.tiltPivot.rotation.x;
-          const tx = node.basePos.x + Math.sin(totalYaw) * Math.sin(totalTilt) * 4.5;
-          const tz = node.basePos.z + Math.cos(totalYaw) * Math.sin(totalTilt) * 4.5;
-          node.spotMesh.position.set(tx, 0.025, tz);
+          node.coneMat.opacity = level * 0.38;
           node.spotMat.color.setHex(wheelHex);
-          node.spotMat.opacity = level * 0.5;
+          node.spotMat.opacity = level * 0.55;
+          node.lensMats[0]?.color.setHex(level > 0.02 ? wheelHex : 0x35373e);
+
+          alignFloorSpot(node, level, true);
         }
       }
 
@@ -518,7 +595,6 @@ export function Stage3DPreview({
     };
   }, []);
 
-  // Trigger lightweight scene-graph rebuild strictly when `layoutKey` changes.
   useEffect(() => {
     const el = containerRef.current as (HTMLDivElement & { __rebuild?: () => void }) | null;
     el?.__rebuild?.();
@@ -530,7 +606,7 @@ export function Stage3DPreview({
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-sm font-semibold text-[#ededed]">3D 舞台即時預覽</h2>
           <span className="font-mono-num text-xs text-[#85858b] truncate">
-            {stage.name} · {patch.length} 顆燈具
+            {stage.name} · 顯示 {visibleCount} / {patch.length} 顆
           </span>
         </div>
         <div className="flex items-center gap-1">

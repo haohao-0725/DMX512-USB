@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Box, Camera, Eraser, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
+import { Box, Camera, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
-import { HoldButton } from '../components/HoldButton';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import {
   CHANNEL_ROLE_LABELS,
@@ -376,12 +375,6 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                   <Camera size={14} strokeWidth={1.5} />
                   {showSceneEditor ? '收合' : '擷取新場景'}
                 </button>
-                <HoldButton
-                  label="清除手動"
-                  holdingLabel="按住清除"
-                  icon={<Eraser size={15} strokeWidth={1.5} />}
-                  onConfirm={() => onCommand({ type: 'clearProgrammer' })}
-                />
               </div>
             </div>
 

@@ -1,29 +1,47 @@
 # DMX512-USB
 
-替一台老舊的 **CYL-6602 USB-DMX512** 燈光介面從零打造軟體：driver、燈光控制引擎、桌面 GUI，以及平板 / Android 控制。
-
-目標是同一套工具既能依時間碼預先排好燈表，也能在現場即時手動控制。
+替 **CYL-6602 USB-DMX512** 燈光介面（`VID 2008:PID 1066`，ATmega8A + V-USB）從零開發的跨平台燈光控制工具：純 Rust 驅動與引擎、Tauri 2 桌面即時控台、簡易 3D 舞台預覽、動態時間碼燈表，以及平板 LAN 多點觸控遙控。
 
 ![CYL-6602](hardware/cyl-6602/photos/01-enclosure-top.jpg)
 
-## 快速導覽
+## 快速開始（Windows）
 
-- 要做什麼、做到哪：[docs/roadmap.md](docs/roadmap.md)
-- 為什麼要做：[docs/vision.md](docs/vision.md)
-- 硬體資料：[hardware/cyl-6602/](hardware/cyl-6602/README.md)
-- 所有文件索引：[docs/README.md](docs/README.md)
+1. 到 [Releases](../../releases) 下載最新 **`dmx-desktop.exe`**。
+2. 第一次連接 CYL-6602 時，請依 **[Windows 安裝與 CYL-6602 驅動設定指南](docs/windows-setup.md)** 以 [Zadig](https://zadig.akeo.ie/) 將 `USBDMX512`（`2008:1066`）綁定至微軟內建 **WinUSB**。
+3. 平板連上同一個 Wi-Fi 後，以瀏覽器開啟軟體顯示的 `http://<區網IP>:17412/remote` 即可多點觸控遙控。
+
+> macOS 版本規劃中：底層 `nusb` 走 IOKit，預計免裝額外驅動即可直連硬體。
+
+## 主要功能
+
+- **純 Rust 引擎與驅動**：`dmx-core`（零 IO、HTP/LTP、Grand Master、Blackout、參數化 FX）、`dmx-driver-cyl-6602`（`nusb`，實測 `53.16 fps`）、`dmx-driver-simulator`、`dmx-cli`。
+- **現場即時控台**：燈具即時輸出色條（支援多選複選、分區固定色 RGBW 燈珠顯示）、自訂群組（含顏色標籤與綁定角色）、自訂場景擷取、彩燈換色輪替（Chase）。
+- **平板 LAN 多點觸控遙控（`/remote`）**：Pointer Events 多指推桿、全螢幕、版面縮放、常駐全黑、自動淡入淡出跟隨（Slew Fade）。
+- **自訂 3D 舞台與動態時間碼燈表**：Three.js 即時預覽（支援大三腳架橫桿 4 燈範本、雙層 Truss、自由調整座標與個別顯示開關）、SMPTE `24 / 25 / 29.97df / 30 fps`、音訊波形嵌入與電腦輸出介面選擇、演出資料夾多首歌快速切換。
+- **拆分存檔格式**：`*.dmxpatch.json`（Patch / 燈庫 / 群組 / 場景）、`*.dmxstage.json`（3D 舞台）、`*.dmxtimeline.json`（歌曲燈表與波形），見 [ADR-0005](docs/adr/0005-split-file-formats.md)。
+
+## 文件導覽
+
+- Windows 下載與驅動安裝：[docs/windows-setup.md](docs/windows-setup.md)
+- 路線圖與進度：[docs/roadmap.md](docs/roadmap.md)
+- 硬體與 USB 協定：[hardware/cyl-6602/](hardware/cyl-6602/README.md)
+- 設計規範與架構：[docs/architecture.md](docs/architecture.md)、[docs/design/ui-direction.md](docs/design/ui-direction.md)
 - 給 agent 的入口：[AGENTS.md](AGENTS.md)
 
-## 第一次設定
+## 本機開發
 
 ```powershell
-# 啟用 repo 內建的 git hooks（commit 訊息格式、保護 main）
+# 啟用 repo 內建 git hooks
 powershell -ExecutionPolicy Bypass -File scripts\setup-hooks.ps1
+
+# 測試 Rust workspace（免硬體全過）
+cargo test --workspace
+
+# 建置桌面可執行檔
+cd apps/desktop
+npm install
+npm run tauri build -- --no-bundle
 ```
-
-## 狀態
-
-Phase 0：硬體辨識中。技術棧尚未決定（[ADR-0003](docs/adr/0003-tech-stack.md)）。
 
 ## 第三方內容
 

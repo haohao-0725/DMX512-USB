@@ -94,31 +94,49 @@ export function TimelineView({
   const [cueFadeMs, setCueFadeMs] = useState(400);
   const [cueDelayMs, setCueDelayMs] = useState(0);
 
-  const refreshAudioOutputs = async () => {
+  const refreshAudioOutputs = async (requestPermission = false) => {
     try {
       if (!navigator.mediaDevices?.enumerateDevices) {
         setAudioDevices([{ deviceId: 'default', label: '系統預設輸出' }]);
         return;
       }
+      if (requestPermission && navigator.mediaDevices.getUserMedia) {
+        // Chromium/WebView2 hides non-default output devices (e.g. EVO4) and strips labels
+        // until media permission is granted once. Immediately stop the temporary track.
+        try {
+          const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          for (const track of tempStream.getTracks()) track.stop();
+          setAudioNotice(null);
+        } catch {
+          setAudioNotice(
+            '未授權讀取音訊裝置名稱，WebView2 僅會列出系統預設輸出。如需切換至 EVO4 等介面，也可先在 Windows 聲音設定將該介面設為預設輸出。',
+          );
+        }
+      }
       const list = await navigator.mediaDevices.enumerateDevices();
-      const outputs = list
-        .filter((d) => d.kind === 'audiooutput')
-        .map((d, idx) => ({
-          deviceId: d.deviceId,
-          label:
-            d.label ||
-            (d.deviceId === 'default' ? '系統預設輸出裝置' : `音訊輸出介面 ${idx + 1}`),
-        }));
+      const rawOutputs = list.filter((d) => d.kind === 'audiooutput');
+      const hasLabels = rawOutputs.some((d) => Boolean(d.label));
+      const outputs = rawOutputs.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label:
+          d.label ||
+          (d.deviceId === 'default' ? '系統預設輸出裝置' : `音訊輸出介面 ${idx + 1}`),
+      }));
       setAudioDevices(
         outputs.length > 0 ? outputs : [{ deviceId: 'default', label: '系統預設輸出裝置' }],
       );
+      if (!hasLabels && !requestPermission) {
+        setAudioNotice(
+          '瀏覽器預設隱藏音訊介面名稱（如 EVO4）；請點右側重新整理圖示並允許權限，即可列出所有輸出介面。',
+        );
+      }
     } catch {
       setAudioDevices([{ deviceId: 'default', label: '系統預設輸出裝置' }]);
     }
   };
 
   useEffect(() => {
-    void refreshAudioOutputs();
+    void refreshAudioOutputs(false);
   }, []);
 
   useEffect(() => {
@@ -156,72 +174,113 @@ export function TimelineView({
     }
   }, [engine.timelinePlaying, engine.timelinePositionMs, audioUrl]);
 
-  // Waveform canvas: playhead = amber (#d9922e), active/jumped cue = cyan-blue (#38bdf8).
+  // HiDPI crisp waveform & cue markers (prevents stretching/blurriness on wide or Retina displays).
   useEffect(() => {
     const canvas = waveCanvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
 
-    ctx.fillStyle = '#0f0f10';
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(237,237,237,0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, h / 2);
-    ctx.lineTo(w, h / 2);
-    ctx.stroke();
-
-    if (peaks.length > 0) {
-      const barW = w / peaks.length;
-      ctx.fillStyle = 'rgba(161,161,166,0.42)';
-      for (let i = 0; i < peaks.length; i++) {
-        const amp = Math.max(2, peaks[i] * (h * 0.72));
-        ctx.fillRect(i * barW, (h - amp) / 2, Math.max(1, barW - 1), amp);
+    const draw = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(300, Math.round(rect.width || 1200));
+      const cssH = Math.max(96, Math.round(rect.height || 104));
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
       }
-    }
 
-    const dur = Math.max(1, engine.timelineDurationMs);
-    for (const cue of show.cues) {
-      if (cue.timecodeMs === undefined) continue;
-      const x = (cue.timecodeMs / dur) * w;
-      const active = engine.activeCueId === cue.id;
-      ctx.strokeStyle = active ? '#38bdf8' : 'rgba(232,230,224,0.45)';
-      ctx.lineWidth = active ? 2.5 : 1;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      ctx.fillStyle = '#0f0f10';
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      ctx.strokeStyle = 'rgba(237,237,237,0.08)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(x, 16);
-      ctx.lineTo(x, h);
+      ctx.moveTo(0, cssH / 2 + 8);
+      ctx.lineTo(cssW, cssH / 2 + 8);
       ctx.stroke();
 
-      const tag = String(cue.number);
-      const tagW = Math.max(18, tag.length * 8 + 8);
-      ctx.fillStyle = active ? '#38bdf8' : '#2c2c30';
-      ctx.fillRect(Math.min(w - tagW, Math.max(0, x - tagW / 2)), 2, tagW, 14);
-      ctx.fillStyle = active ? '#0f0f10' : '#d4d4d8';
-      ctx.font = 'bold 10px Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(tag, Math.min(w - tagW / 2, Math.max(tagW / 2, x)), 12.5);
-    }
-    ctx.textAlign = 'left';
+      const waveTop = 26;
+      const waveH = cssH - waveTop - 6;
+      if (peaks.length > 0) {
+        const barStep = cssW / peaks.length;
+        const barW = Math.max(1.5, barStep - 1);
+        ctx.fillStyle = 'rgba(161,161,166,0.45)';
+        for (let i = 0; i < peaks.length; i++) {
+          const amp = Math.max(2, peaks[i] * waveH);
+          const x = Math.round(i * barStep);
+          const y = waveTop + (waveH - amp) / 2;
+          ctx.fillRect(x, y, barW, amp);
+        }
+      }
 
-    const px = (engine.timelinePositionMs / dur) * w;
-    ctx.strokeStyle = '#d9922e';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, h);
-    ctx.stroke();
-    ctx.fillStyle = '#d9922e';
-    ctx.beginPath();
-    ctx.moveTo(px - 6, 0);
-    ctx.lineTo(px + 6, 0);
-    ctx.lineTo(px, 9);
-    ctx.closePath();
-    ctx.fill();
+      // Cue markers with horizontal collision avoidance (2-row stagger for dense intros).
+      const dur = Math.max(1, engine.timelineDurationMs);
+      let lastXRow0 = -999;
+      let lastXRow1 = -999;
+      for (const cue of show.cues) {
+        if (cue.timecodeMs === undefined) continue;
+        const x = (cue.timecodeMs / dur) * cssW;
+        const active = engine.activeCueId === cue.id;
+        ctx.strokeStyle = active ? '#38bdf8' : 'rgba(232,230,224,0.42)';
+        ctx.lineWidth = active ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, 18);
+        ctx.lineTo(Math.round(x) + 0.5, cssH);
+        ctx.stroke();
+
+        const tag = String(cue.number);
+        const tagW = Math.max(18, tag.length * 7 + 8);
+        let rowY = 3;
+        if (x - lastXRow0 >= tagW + 3) {
+          rowY = 3;
+          lastXRow0 = x;
+        } else if (x - lastXRow1 >= tagW + 3) {
+          rowY = 19;
+          lastXRow1 = x;
+        } else {
+          rowY = 3;
+          lastXRow0 = x;
+        }
+        const boxX = Math.min(cssW - tagW, Math.max(0, Math.round(x - tagW / 2)));
+        ctx.fillStyle = active ? '#38bdf8' : '#2c2c30';
+        ctx.beginPath();
+        ctx.roundRect(boxX, rowY, tagW, 14, 3);
+        ctx.fill();
+        ctx.fillStyle = active ? '#0f0f10' : '#ededed';
+        ctx.font = '600 10px Consolas, ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tag, boxX + tagW / 2, rowY + 7.5);
+      }
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      // Playhead in bright amber (#d9922e)
+      const px = Math.round((engine.timelinePositionMs / dur) * cssW) + 0.5;
+      ctx.strokeStyle = '#d9922e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, cssH);
+      ctx.stroke();
+      ctx.fillStyle = '#d9922e';
+      ctx.beginPath();
+      ctx.moveTo(px - 6, 0);
+      ctx.lineTo(px + 6, 0);
+      ctx.lineTo(px, 9);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    draw();
+    const ro = new ResizeObserver(draw);
+    ro.observe(canvas);
+    return () => ro.disconnect();
   }, [peaks, show.cues, engine.timelineDurationMs, engine.timelinePositionMs, engine.activeCueId]);
 
   const handleAudioSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -727,9 +786,9 @@ export function TimelineView({
               </select>
               <button
                 type="button"
-                onClick={() => void refreshAudioOutputs()}
+                onClick={() => void refreshAudioOutputs(true)}
                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
-                title="重新偵測音訊輸出裝置"
+                title="授權並重新偵測所有音訊輸出裝置（例如 EVO4）"
               >
                 <RefreshCw size={13} strokeWidth={1.5} />
               </button>
@@ -773,10 +832,8 @@ export function TimelineView({
 
         <canvas
           ref={waveCanvasRef}
-          width={1200}
-          height={104}
           onClick={handleCanvasScrub}
-          className="w-full h-26 rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
+          className="w-full h-[112px] block rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
         />
 
         {audioUrl ? <audio ref={audioRef} src={audioUrl} className="hidden" /> : null}

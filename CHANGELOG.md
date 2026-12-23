@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 改善 macOS CYL-6602 相容性：非 Windows 平台掃描時不再搶先 `open` / `claim_interface` 以避免 IOKit busy 競態，連線時若尚未設定組態會主動呼叫 `set_configuration(1)`，並在 `claim_interface(0)` 失敗時自動改用 `nusb::Device` EP0 控制傳輸
+- 不再隱藏硬體連線錯誤：於「場次與連線」的「DMX 輸出裝置」區塊明確顯示 USB 掃描 / 開啟 / 握手錯誤訊息與未枚舉提示
+- 音訊波形改用 420 筆 RMS 能量曲線（搭配 `pow(x, 1.35)` 對比整形）取代扁平 Peak，同步更新範例燈表 `pay-money-to-my-pain-home.dmxtimeline.json`
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

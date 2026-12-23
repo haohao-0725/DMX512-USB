@@ -10,6 +10,8 @@ use dmx_driver_api::{
     OutputStatus, UNIVERSE_LEN,
 };
 use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient};
+#[cfg(not(target_os = "windows"))]
+use nusb::Device;
 use nusb::{Interface, MaybeFuture};
 use protocol::{
     compute_patch, handshake_windex, range_request_code, sanitize_rand_byte, single_request_code,
@@ -44,6 +46,39 @@ fn capabilities() -> DeviceCapabilities {
     }
 }
 
+enum ControlHandle {
+    Interface(Interface),
+    #[cfg(not(target_os = "windows"))]
+    Device(Device),
+}
+
+impl ControlHandle {
+    fn control_in(&self, req: ControlIn, timeout: Duration) -> Result<Vec<u8>, DriverError> {
+        let res = match self {
+            Self::Interface(intf) => intf.control_in(req, timeout).wait(),
+            #[cfg(not(target_os = "windows"))]
+            Self::Device(dev) => dev.control_in(req, timeout).wait(),
+        };
+        res.map_err(|e| DriverError::UsbIo {
+            operation: "control_in",
+            detail: e.to_string(),
+        })
+    }
+
+    fn control_out(&self, req: ControlOut<'_>, timeout: Duration) -> Result<(), DriverError> {
+        let res = match self {
+            Self::Interface(intf) => intf.control_out(req, timeout).wait(),
+            #[cfg(not(target_os = "windows"))]
+            Self::Device(dev) => dev.control_out(req, timeout).wait(),
+        };
+        res.map_err(|e| DriverError::UsbIo {
+            operation: "control_out",
+            detail: e.to_string(),
+        })
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn read_string_descriptor(device: &nusb::Device, index: u8) -> Option<String> {
     let interface = device.claim_interface(0).wait().ok()?;
     let buf = interface
@@ -74,11 +109,16 @@ fn read_string_descriptor(device: &nusb::Device, index: u8) -> Option<String> {
 }
 
 fn info_from_nusb(dev: &nusb::DeviceInfo) -> DeviceInfo {
+    #[allow(unused_mut)]
     let mut manufacturer = dev.manufacturer_string().map(str::to_string);
+    #[allow(unused_mut)]
     let mut product = dev.product_string().map(str::to_string);
+    #[allow(unused_mut)]
     let mut serial = dev.serial_number().map(str::to_string);
 
     // On Windows, SetupAPI may not cache iManufacturer without querying the device directly.
+    // Skip opening/claiming during enumeration on macOS/Linux to avoid IOKit busy races.
+    #[cfg(target_os = "windows")]
     if manufacturer.is_none() {
         if let Ok(device) = dev.open().wait() {
             let desc = device.device_descriptor();
@@ -154,7 +194,7 @@ pub struct Cyl6602Output {
     name: String,
     serial_filter: Option<String>,
     capabilities: DeviceCapabilities,
-    interface: Option<Interface>,
+    handle: Option<ControlHandle>,
     rand_byte: u8,
     status: OutputStatus,
     last_sent: Option<[u8; UNIVERSE_LEN]>,
@@ -173,7 +213,7 @@ impl Cyl6602Output {
             name: info.name.clone(),
             serial_filter: info.serial.clone(),
             capabilities: capabilities(),
-            interface: None,
+            handle: None,
             rand_byte: 0,
             status: OutputStatus::default(),
             last_sent: None,
@@ -201,13 +241,41 @@ impl Cyl6602Output {
             operation: "open",
             detail: e.to_string(),
         })?;
-        let interface = device.claim_interface(0).wait().map_err(|e| DriverError::UsbIo {
-            operation: "claim_interface(0)",
-            detail: e.to_string(),
-        })?;
+
+        #[cfg(target_os = "windows")]
+        let handle = {
+            let interface = device.claim_interface(0).wait().map_err(|e| DriverError::UsbIo {
+                operation: "claim_interface(0)",
+                detail: e.to_string(),
+            })?;
+            ControlHandle::Interface(interface)
+        };
+
+        // On macOS/Linux, vendor-specific 0-endpoint V-USB devices may not be auto-configured yet
+        // or may not expose an interface claimable before set_configuration(1).
+        // `nusb::Device::control_{in,out}` also works directly over EP0 on macOS/Linux.
+        #[cfg(not(target_os = "windows"))]
+        let handle = {
+            if device.active_configuration().is_err() {
+                if let Err(err) = device.set_configuration(1).wait() {
+                    warn!(device = %self.id, error = %err, "set_configuration(1) returned error; continuing");
+                }
+            }
+            match device.claim_interface(0).wait() {
+                Ok(interface) => ControlHandle::Interface(interface),
+                Err(err) => {
+                    warn!(
+                        device = %self.id,
+                        error = %err,
+                        "claim_interface(0) failed on non-Windows host; falling back to Device EP0 control handle"
+                    );
+                    ControlHandle::Device(device)
+                }
+            }
+        };
 
         let rand_byte = next_rand_byte();
-        let resp = interface
+        let resp = handle
             .control_in(
                 ControlIn {
                     control_type: ControlType::Vendor,
@@ -219,7 +287,6 @@ impl Cyl6602Output {
                 },
                 HANDSHAKE_TIMEOUT,
             )
-            .wait()
             .map_err(|e| DriverError::UsbIo {
                 operation: "handshake(0x11)",
                 detail: e.to_string(),
@@ -233,7 +300,7 @@ impl Cyl6602Output {
         );
 
         self.rand_byte = rand_byte;
-        self.interface = Some(interface);
+        self.handle = Some(handle);
         self.last_sent = None;
         self.last_full_sync = None;
         self.fps_window_start = Some(Instant::now());
@@ -245,12 +312,12 @@ impl Cyl6602Output {
     }
 
     fn send_range(
-        interface: &Interface,
+        handle: &ControlHandle,
         rand_byte: u8,
         start_index: u16,
         data: &[u8],
     ) -> Result<(), DriverError> {
-        interface
+        handle
             .control_out(
                 ControlOut {
                     control_type: ControlType::Vendor,
@@ -262,7 +329,6 @@ impl Cyl6602Output {
                 },
                 WRITE_TIMEOUT,
             )
-            .wait()
             .map_err(|e| DriverError::UsbIo {
                 operation: "set_channel_range",
                 detail: e.to_string(),
@@ -270,12 +336,12 @@ impl Cyl6602Output {
     }
 
     fn send_single(
-        interface: &Interface,
+        handle: &ControlHandle,
         rand_byte: u8,
         index: u16,
         value: u8,
     ) -> Result<(), DriverError> {
-        interface
+        handle
             .control_out(
                 ControlOut {
                     control_type: ControlType::Vendor,
@@ -287,7 +353,6 @@ impl Cyl6602Output {
                 },
                 WRITE_TIMEOUT,
             )
-            .wait()
             .map_err(|e| DriverError::UsbIo {
                 operation: "set_single_channel",
                 detail: e.to_string(),
@@ -295,7 +360,7 @@ impl Cyl6602Output {
     }
 
     fn handle_disconnect(&mut self, err: &DriverError) {
-        self.interface = None;
+        self.handle = None;
         self.last_sent = None;
         self.status.state = OutputState::Error;
         self.status.last_error = Some(err.to_string());
@@ -305,9 +370,9 @@ impl Cyl6602Output {
     }
 
     fn send_blackout_best_effort(&mut self) {
-        if let Some(interface) = self.interface.as_ref() {
+        if let Some(handle) = self.handle.as_ref() {
             let zeros = [0u8; UNIVERSE_LEN];
-            if let Err(err) = Self::send_range(interface, self.rand_byte, 0, &zeros) {
+            if let Err(err) = Self::send_range(handle, self.rand_byte, 0, &zeros) {
                 warn!(device = %self.id, error = %err, "failed to send blackout before close");
             } else {
                 self.last_sent = Some(zeros);
@@ -332,8 +397,8 @@ impl DmxOutput for Cyl6602Output {
     fn open(&mut self) -> Result<(), DriverError> {
         self.connect_and_handshake()?;
         let zeros = [0u8; UNIVERSE_LEN];
-        if let Some(interface) = self.interface.as_ref() {
-            Self::send_range(interface, self.rand_byte, 0, &zeros)?;
+        if let Some(handle) = self.handle.as_ref() {
+            Self::send_range(handle, self.rand_byte, 0, &zeros)?;
             self.last_sent = Some(zeros);
             self.last_full_sync = Some(Instant::now());
         }
@@ -342,7 +407,7 @@ impl DmxOutput for Cyl6602Output {
 
     fn close(&mut self) -> Result<(), DriverError> {
         self.send_blackout_best_effort();
-        self.interface = None;
+        self.handle = None;
         self.status.state = OutputState::Disconnected;
         self.status.measured_fps = 0.0;
         info!(device = %self.id, "CYL-6602 closed");
@@ -357,7 +422,7 @@ impl DmxOutput for Cyl6602Output {
             });
         }
 
-        if self.interface.is_none() {
+        if self.handle.is_none() {
             if !self.auto_reconnect {
                 return Err(DriverError::NotConnected);
             }
@@ -385,16 +450,16 @@ impl DmxOutput for Cyl6602Output {
             compute_patch(self.last_sent.as_ref(), data)
         };
 
-        let result = if let Some(interface) = self.interface.as_ref() {
+        let result = if let Some(handle) = self.handle.as_ref() {
             match patch {
                 FramePatch::NoChange => Ok(()),
                 FramePatch::Single { index, value } => {
-                    Self::send_single(interface, self.rand_byte, index, value)
+                    Self::send_single(handle, self.rand_byte, index, value)
                 }
                 FramePatch::Range { start_index, len } => {
                     let start = start_index as usize;
                     Self::send_range(
-                        interface,
+                        handle,
                         self.rand_byte,
                         start_index,
                         &data[start..start + len],
@@ -434,9 +499,9 @@ impl DmxOutput for Cyl6602Output {
 
 impl Drop for Cyl6602Output {
     fn drop(&mut self) {
-        if self.interface.is_some() {
+        if self.handle.is_some() {
             self.send_blackout_best_effort();
-            self.interface = None;
+            self.handle = None;
         }
     }
 }

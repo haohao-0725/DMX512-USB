@@ -140,6 +140,32 @@ impl Merger {
         (((value as u16) * (grand_master as u16) + 127) / 255) as u8
     }
 
+    /// Merges playback layers using HTP/LTP, while allowing an explicit `programmer` override
+    /// layer to take precedence on any channel the operator touches manually (so pulling a
+    /// fader *down* below a playing cue works immediately instead of snapping back).
+    pub fn merge_with_programmer(
+        &self,
+        playback_layers: &[&MergeLayer],
+        programmer: &MergeLayer,
+    ) -> Universe {
+        if self.blackout {
+            return Universe::blackout();
+        }
+
+        let mut out = self.merge(playback_layers);
+        let bytes = out.as_bytes_mut();
+        for (index, slot) in programmer.values.iter().enumerate() {
+            if let Some(manual_val) = *slot {
+                bytes[index] = if self.scale_by_master[index] {
+                    Self::apply_master(manual_val, self.grand_master)
+                } else {
+                    manual_val
+                };
+            }
+        }
+        out
+    }
+
     pub fn merge(&self, layers: &[&MergeLayer]) -> Universe {
         if self.blackout {
             return Universe::blackout();

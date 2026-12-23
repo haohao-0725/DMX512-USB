@@ -77,6 +77,8 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/command", post(post_command))
         .route("/api/show/export", get(export_show))
         .route("/api/show/import", post(import_show))
+        .route("/api/export/{kind}", get(export_split))
+        .route("/api/import", post(import_any))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
         .with_state(state)
@@ -120,6 +122,46 @@ async fn export_show(State(state): State<ServerState>) -> Response {
 async fn import_show(State(state): State<ServerState>, body: String) -> Response {
     match state.host.import_show_json(&body) {
         Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(message) => {
+            let err = HashMap::from([("error", message)]);
+            (StatusCode::BAD_REQUEST, Json(err)).into_response()
+        }
+    }
+}
+
+async fn export_split(
+    axum::extract::Path(kind): axum::extract::Path<String>,
+    State(state): State<ServerState>,
+) -> Response {
+    let (res, filename) = match kind.as_str() {
+        "patch" => (state.host.export_patch_json(), "rig.dmxpatch.json"),
+        "stage" => (state.host.export_stage_json(), "stage.dmxstage.json"),
+        "timeline" => (
+            state.host.export_timeline_json(None, None),
+            "song.dmxtimeline.json",
+        ),
+        _ => (state.host.export_show_json(), "dmx-show.json"),
+    };
+    match res {
+        Ok(json) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}\""),
+                ),
+            ],
+            json,
+        )
+            .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+async fn import_any(State(state): State<ServerState>, body: String) -> Response {
+    match state.host.import_any_json(&body) {
+        Ok((_kind, snap)) => (StatusCode::OK, Json(snap)).into_response(),
         Err(message) => {
             let err = HashMap::from([("error", message)]);
             (StatusCode::BAD_REQUEST, Json(err)).into_response()

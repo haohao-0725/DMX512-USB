@@ -1,8 +1,9 @@
 //! Show file data model: fixture library, patch table, groups, scenes, and chases.
 
 use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
-use crate::fixture::{builtin_fixtures, FixtureDefinition};
-use crate::timeline::{Cue, TimecodeFps};
+use crate::fixture::{builtin_fixtures, ChannelRole, FixtureDefinition};
+use crate::stage::StageLayout;
+use crate::timeline::{Cue, FxConfig, FxKind, TimecodeFps};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -10,6 +11,10 @@ pub const SHOW_SCHEMA_VERSION: u32 = 1;
 
 const fn default_timeline_duration_ms() -> u64 {
     60_000
+}
+
+const fn default_group_role() -> ChannelRole {
+    ChannelRole::Dimmer
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +53,12 @@ pub struct FixtureGroup {
     pub id: String,
     pub name: String,
     pub fixture_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_hex: Option<String>,
+    #[serde(default = "default_group_role")]
+    pub target_role: ChannelRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_channel_offset: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +121,8 @@ pub struct ShowFile {
     pub timeline_duration_ms: u64,
     #[serde(default)]
     pub timecode_fps: TimecodeFps,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<StageLayout>,
 }
 
 impl ShowFile {
@@ -169,6 +182,78 @@ impl ShowFile {
         });
     }
 
+    pub fn upsert_group(&mut self, group: FixtureGroup) -> Result<(), CoreError> {
+        if group.id.trim().is_empty() || group.name.trim().is_empty() {
+            return Err(CoreError::InvalidShow(
+                "group id and name must not be empty".to_string(),
+            ));
+        }
+        if let Some(existing) = self.groups.iter_mut().find(|g| g.id == group.id) {
+            *existing = group;
+        } else {
+            self.groups.push(group);
+        }
+        Ok(())
+    }
+
+    pub fn delete_group(&mut self, group_id: &str) -> Result<(), CoreError> {
+        let pos = self
+            .groups
+            .iter()
+            .position(|g| g.id == group_id)
+            .ok_or_else(|| CoreError::GroupNotFound(group_id.to_string()))?;
+        self.groups.remove(pos);
+        Ok(())
+    }
+
+    pub fn upsert_scene(&mut self, scene: Scene) -> Result<(), CoreError> {
+        if scene.id.trim().is_empty() || scene.name.trim().is_empty() {
+            return Err(CoreError::InvalidShow(
+                "scene id and name must not be empty".to_string(),
+            ));
+        }
+        if let Some(existing) = self.scenes.iter_mut().find(|s| s.id == scene.id) {
+            *existing = scene;
+        } else {
+            self.scenes.push(scene);
+        }
+        Ok(())
+    }
+
+    pub fn delete_scene(&mut self, scene_id: &str) -> Result<(), CoreError> {
+        let pos = self
+            .scenes
+            .iter()
+            .position(|s| s.id == scene_id)
+            .ok_or_else(|| CoreError::SceneNotFound(scene_id.to_string()))?;
+        self.scenes.remove(pos);
+        Ok(())
+    }
+
+    pub fn upsert_chase(&mut self, chase: Chase) -> Result<(), CoreError> {
+        if chase.id.trim().is_empty() || chase.name.trim().is_empty() {
+            return Err(CoreError::InvalidShow(
+                "chase id and name must not be empty".to_string(),
+            ));
+        }
+        if let Some(existing) = self.chases.iter_mut().find(|c| c.id == chase.id) {
+            *existing = chase;
+        } else {
+            self.chases.push(chase);
+        }
+        Ok(())
+    }
+
+    pub fn delete_chase(&mut self, chase_id: &str) -> Result<(), CoreError> {
+        let pos = self
+            .chases
+            .iter()
+            .position(|c| c.id == chase_id)
+            .ok_or_else(|| CoreError::ChaseNotFound(chase_id.to_string()))?;
+        self.chases.remove(pos);
+        Ok(())
+    }
+
     /// Creates a blank show keeping the three built-in club fixture definitions ready to patch.
     pub fn blank_show() -> Self {
         Self {
@@ -182,6 +267,7 @@ impl ShowFile {
             cues: Vec::new(),
             timeline_duration_ms: default_timeline_duration_ms(),
             timecode_fps: TimecodeFps::default(),
+            stage: Some(StageLayout::club_tripod_4_preset(&[])),
         }
     }
 
@@ -452,26 +538,41 @@ impl ShowFile {
                 id: "all-wash".to_string(),
                 name: "全部面光".to_string(),
                 fixture_ids: wash_ids.clone(),
+                color_hex: Some("#E8D5B0".to_string()),
+                target_role: ChannelRole::Dimmer,
+                custom_channel_offset: None,
             },
             FixtureGroup {
                 id: "all-par".to_string(),
                 name: "全部彩燈".to_string(),
                 fixture_ids: par_ids.clone(),
+                color_hex: Some("#D9922E".to_string()),
+                target_role: ChannelRole::Dimmer,
+                custom_channel_offset: None,
             },
             FixtureGroup {
                 id: "par-odd".to_string(),
                 name: "彩燈單數組".to_string(),
                 fixture_ids: par_odd_ids,
+                color_hex: Some("#E09A3C".to_string()),
+                target_role: ChannelRole::Dimmer,
+                custom_channel_offset: None,
             },
             FixtureGroup {
                 id: "par-even".to_string(),
                 name: "彩燈雙數組".to_string(),
                 fixture_ids: par_even_ids,
+                color_hex: Some("#38A3B8".to_string()),
+                target_role: ChannelRole::Dimmer,
+                custom_channel_offset: None,
             },
             FixtureGroup {
                 id: "all-beam".to_string(),
                 name: "全部 Beam".to_string(),
                 fixture_ids: beam_ids.clone(),
+                color_hex: Some("#F5F5F0".to_string()),
+                target_role: ChannelRole::Dimmer,
+                custom_channel_offset: None,
             },
         ];
 
@@ -643,70 +744,142 @@ impl ShowFile {
                 timecode_ms: Some(0),
                 fade_ms: 0,
                 delay_ms: 0,
+                chase_id: None,
+                fx: None,
                 notes: None,
             },
             Cue {
                 id: "cue-2".to_string(),
                 number: 2.0,
-                name: "面光進場".to_string(),
+                name: "面光呼吸進場".to_string(),
                 scene_id: "wash-half".to_string(),
                 timecode_ms: Some(2_000),
-                fade_ms: 1_500,
+                fade_ms: 800,
                 delay_ms: 0,
-                notes: None,
+                chase_id: None,
+                fx: Some(FxConfig {
+                    kind: FxKind::DimmerPulse,
+                    target_fixture_ids: wash_ids.clone(),
+                    speed_ms: 2_800,
+                    phase_spread: 0.35,
+                    color_a: [255, 220, 180, 0],
+                    color_b: [0, 0, 0, 0],
+                    intensity: 230,
+                    strobe_hz: 4.0,
+                }),
+                notes: Some("柔和呼吸波浪".to_string()),
             },
             Cue {
                 id: "cue-3".to_string(),
                 number: 3.0,
-                name: "暖琥珀主歌".to_string(),
+                name: "暖琥珀 / 青藍交替".to_string(),
                 scene_id: "par-amber".to_string(),
                 timecode_ms: Some(6_000),
-                fade_ms: 1_000,
+                fade_ms: 500,
                 delay_ms: 0,
+                chase_id: None,
+                fx: Some(FxConfig {
+                    kind: FxKind::ColorAlt,
+                    target_fixture_ids: par_ids.clone(),
+                    speed_ms: 1_200,
+                    phase_spread: 0.75,
+                    color_a: [255, 110, 0, 30],
+                    color_b: [0, 200, 255, 0],
+                    intensity: 255,
+                    strobe_hz: 6.0,
+                }),
                 notes: None,
             },
             Cue {
                 id: "cue-4".to_string(),
                 number: 4.0,
-                name: "青藍橋段".to_string(),
+                name: "彩燈彩虹流動".to_string(),
                 scene_id: "par-cyan".to_string(),
                 timecode_ms: Some(12_000),
-                fade_ms: 800,
+                fade_ms: 400,
                 delay_ms: 0,
+                chase_id: None,
+                fx: Some(FxConfig {
+                    kind: FxKind::ColorCycle,
+                    target_fixture_ids: par_ids.clone(),
+                    speed_ms: 2_400,
+                    phase_spread: 0.85,
+                    color_a: [255, 0, 0, 0],
+                    color_b: [0, 0, 255, 0],
+                    intensity: 255,
+                    strobe_hz: 6.0,
+                }),
                 notes: None,
             },
             Cue {
                 id: "cue-5".to_string(),
                 number: 5.0,
-                name: "洋紅副歌".to_string(),
+                name: "紅藍頻閃爆閃".to_string(),
                 scene_id: "par-magenta".to_string(),
                 timecode_ms: Some(18_000),
-                fade_ms: 500,
+                fade_ms: 0,
                 delay_ms: 0,
+                chase_id: None,
+                fx: Some(FxConfig {
+                    kind: FxKind::StrobeBurst,
+                    target_fixture_ids: par_ids.clone(),
+                    speed_ms: 800,
+                    phase_spread: 0.5,
+                    color_a: [255, 0, 0, 0],
+                    color_b: [0, 0, 255, 0],
+                    intensity: 255,
+                    strobe_hz: 5.0,
+                }),
                 notes: None,
             },
             Cue {
                 id: "cue-6".to_string(),
                 number: 6.0,
-                name: "Beam 白光定位".to_string(),
+                name: "Beam 畫圓掃動".to_string(),
                 scene_id: "beam-home".to_string(),
                 timecode_ms: Some(24_000),
-                fade_ms: 400,
+                fade_ms: 300,
                 delay_ms: 0,
+                chase_id: None,
+                fx: Some(FxConfig {
+                    kind: FxKind::PanTiltSweep,
+                    target_fixture_ids: beam_ids.clone(),
+                    speed_ms: 3_600,
+                    phase_spread: 0.5,
+                    color_a: [255, 255, 255, 255],
+                    color_b: [0, 0, 0, 0],
+                    intensity: 255,
+                    strobe_hz: 6.0,
+                }),
                 notes: None,
             },
             Cue {
                 id: "cue-7".to_string(),
                 number: 7.0,
-                name: "收尾歸零".to_string(),
-                scene_id: "all-off".to_string(),
+                name: "RGBW 四色輪替".to_string(),
+                scene_id: "par-red".to_string(),
                 timecode_ms: Some(30_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: Some("chase-rgbw".to_string()),
+                fx: None,
+                notes: None,
+            },
+            Cue {
+                id: "cue-8".to_string(),
+                number: 8.0,
+                name: "收尾淡出歸零".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(36_000),
                 fade_ms: 1_500,
                 delay_ms: 0,
+                chase_id: None,
+                fx: None,
                 notes: None,
             },
         ];
 
+        let stage = Some(StageLayout::dual_truss_preset(&patch, &fixture_library));
         let show = Self {
             schema_version: SHOW_SCHEMA_VERSION,
             name: "社團預設場次".to_string(),
@@ -718,6 +891,7 @@ impl ShowFile {
             cues,
             timeline_duration_ms: 45_000,
             timecode_fps: TimecodeFps::Fps30,
+            stage,
         };
         show.validate().expect("default club show must be valid");
         show

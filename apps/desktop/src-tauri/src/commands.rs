@@ -1,6 +1,7 @@
 use dmx_core::{
-    Cue, DmxAddress, EngineSnapshot, FixtureDefinition, PatchedFixture, ShowFile, TimeSource,
-    TimecodeFps, UniverseId,
+    Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement, PatchFile,
+    PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
+    TimelineFile, UniverseId,
 };
 use dmx_driver_api::{DeviceInfo, OutputStatus};
 use serde::{Deserialize, Serialize};
@@ -27,8 +28,14 @@ pub enum EngineCommand {
         address: u16,
     },
     ClearProgrammer,
+    ReleasePlayback,
     SetFixtureChannel {
         fixture_id: String,
+        channel_offset: u16,
+        value: u8,
+    },
+    SetFixturesChannel {
+        fixture_ids: Vec<String>,
         channel_offset: u16,
         value: u8,
     },
@@ -36,9 +43,27 @@ pub enum EngineCommand {
         group_id: String,
         value: u8,
     },
+    UpsertGroup {
+        group: FixtureGroup,
+    },
+    DeleteGroup {
+        group_id: String,
+    },
     RecallScene {
         scene_id: String,
         fade_ms: Option<u64>,
+    },
+    CaptureScene {
+        id: String,
+        name: String,
+        color_hint: Option<String>,
+        fade_ms: u64,
+    },
+    UpsertScene {
+        scene: Scene,
+    },
+    DeleteScene {
+        scene_id: String,
     },
     StartChase {
         chase_id: String,
@@ -73,6 +98,18 @@ pub enum EngineCommand {
     SetTimeSource {
         source: TimeSource,
     },
+    ApplyStagePreset {
+        preset: String,
+    },
+    UpsertStageSupport {
+        support: StageSupport,
+    },
+    DeleteStageSupport {
+        support_id: String,
+    },
+    UpsertFixturePlacement {
+        placement: FixturePlacement,
+    },
     UpsertFixtureDef {
         fixture: FixtureDefinition,
     },
@@ -92,6 +129,15 @@ pub enum EngineCommand {
     },
     LoadShow {
         show: ShowFile,
+    },
+    LoadPatchFile {
+        file: PatchFile,
+    },
+    LoadStageFile {
+        file: StageLayout,
+    },
+    LoadTimelineFile {
+        file: TimelineFile,
     },
     ResetDefaultShow,
     ResetBlankShow,
@@ -115,6 +161,16 @@ pub struct ConsoleSnapshot {
     pub lan_urls: Vec<String>,
     pub remote_client_count: usize,
     pub last_command_error: Option<String>,
+}
+
+/// Entry returned by the project folder scanner.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileEntry {
+    pub name: String,
+    pub path: String,
+    /// `"patch"` | `"stage"` | `"timeline"` | `"show"`
+    pub kind: String,
 }
 
 /// Server-to-client WebSocket message.

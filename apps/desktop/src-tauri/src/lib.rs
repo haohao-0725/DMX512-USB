@@ -57,6 +57,65 @@ fn export_show_json(state: tauri::State<'_, Mutex<AppState>>) -> Result<String, 
     host.export_show_json()
 }
 
+#[tauri::command]
+fn export_split_json(
+    kind: String,
+    name: Option<String>,
+    audio_file_name: Option<String>,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<String, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    match kind.as_str() {
+        "patch" => host.export_patch_json(),
+        "stage" => host.export_stage_json(),
+        "timeline" => host.export_timeline_json(name, audio_file_name),
+        "show" => host.export_show_json(),
+        other => Err(format!("未知存檔類型：{other}")),
+    }
+}
+
+#[tauri::command]
+fn load_project_file(
+    path: String,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<commands::ConsoleSnapshot, String> {
+    let raw = fs::read_to_string(&path).map_err(|e| format!("無法讀取檔案 {path}：{e}"))?;
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.import_any_json(&raw).map(|(_, snap)| snap)
+}
+
+#[tauri::command]
+fn list_project_files(dir_path: String) -> Result<Vec<commands::ProjectFileEntry>, String> {
+    let entries = fs::read_dir(&dir_path).map_err(|e| format!("無法讀取資料夾 {dir_path}：{e}"))?;
+    let mut results = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        let kind = if lower.ends_with(".dmxpatch.json") {
+            "patch"
+        } else if lower.ends_with(".dmxstage.json") {
+            "stage"
+        } else if lower.ends_with(".dmxtimeline.json") {
+            "timeline"
+        } else if lower.ends_with(".json") {
+            "show"
+        } else {
+            continue;
+        };
+        results.push(commands::ProjectFileEntry {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind: kind.to_string(),
+        });
+    }
+    results.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.cmp(&b.name)));
+    Ok(results)
+}
+
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -107,7 +166,10 @@ pub fn run() {
             get_server_info,
             save_show_file,
             load_show_file,
-            export_show_json
+            export_show_json,
+            export_split_json,
+            load_project_file,
+            list_project_files
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

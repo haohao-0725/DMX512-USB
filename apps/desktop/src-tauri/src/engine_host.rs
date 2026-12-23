@@ -1,6 +1,6 @@
 use crate::commands::{parse_address, parse_universe, ConsoleSnapshot, EngineCommand, ServerMessage};
 use crate::server::discover_lan_urls;
-use dmx_core::{EngineState, ShowFile, UNIVERSE_LEN};
+use dmx_core::{EngineState, PatchFile, ShowFile, StageLayout, TimelineFile, UNIVERSE_LEN};
 use dmx_driver_api::{DeviceInfo, DmxOutput, DmxOutputProvider, OutputState, OutputStatus};
 use dmx_driver_cyl_6602::{Cyl6602Output, Cyl6602Provider};
 use dmx_driver_simulator::{SimulatorOutput, SimulatorProvider};
@@ -359,6 +359,70 @@ impl EngineHost {
         eng.show().to_json_pretty().map_err(|e| e.to_string())
     }
 
+    pub fn export_patch_json(&self) -> Result<String, String> {
+        let eng = self.engine.lock().expect("engine lock poisoned");
+        eng.export_patch_file()
+            .to_json_pretty()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn export_stage_json(&self) -> Result<String, String> {
+        let eng = self.engine.lock().expect("engine lock poisoned");
+        eng.export_stage_file()
+            .to_json_pretty()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn export_timeline_json(
+        &self,
+        name: Option<String>,
+        audio_file_name: Option<String>,
+    ) -> Result<String, String> {
+        let eng = self.engine.lock().expect("engine lock poisoned");
+        eng.export_timeline_file(name, audio_file_name)
+            .to_json_pretty()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn import_any_json(&self, json: &str) -> Result<(String, ConsoleSnapshot), String> {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json) {
+            if let Some(kind) = val.get("kind").and_then(|v| v.as_str()) {
+                match kind {
+                    "dmx-patch" => {
+                        let file = PatchFile::from_json(json).map_err(|e| e.to_string())?;
+                        {
+                            let mut eng = self.engine.lock().expect("engine lock poisoned");
+                            eng.load_patch_file(file).map_err(|e| e.to_string())?;
+                        }
+                        self.broadcast_state();
+                        return Ok(("patch".to_string(), self.snapshot(None)));
+                    }
+                    "dmx-stage" => {
+                        let file = StageLayout::from_json(json).map_err(|e| e.to_string())?;
+                        {
+                            let mut eng = self.engine.lock().expect("engine lock poisoned");
+                            eng.load_stage_file(file).map_err(|e| e.to_string())?;
+                        }
+                        self.broadcast_state();
+                        return Ok(("stage".to_string(), self.snapshot(None)));
+                    }
+                    "dmx-timeline" => {
+                        let file = TimelineFile::from_json(json).map_err(|e| e.to_string())?;
+                        {
+                            let mut eng = self.engine.lock().expect("engine lock poisoned");
+                            eng.load_timeline_file(file).map_err(|e| e.to_string())?;
+                        }
+                        self.broadcast_state();
+                        return Ok(("timeline".to_string(), self.snapshot(None)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let snap = self.import_show_json(json)?;
+        Ok(("show".to_string(), snap))
+    }
+
     pub fn import_show_json(&self, json: &str) -> Result<ConsoleSnapshot, String> {
         let show = ShowFile::from_json(json).map_err(|e| e.to_string())?;
         {
@@ -403,6 +467,7 @@ impl EngineHost {
                         eng.clear_raw_override(addr);
                     }
                     EngineCommand::ClearProgrammer => eng.clear_programmer(),
+                    EngineCommand::ReleasePlayback => eng.release_playback(),
                     EngineCommand::SetFixtureChannel {
                         fixture_id,
                         channel_offset,
@@ -411,13 +476,41 @@ impl EngineHost {
                         eng.set_fixture_channel(&fixture_id, channel_offset, value)
                             .map_err(|e| e.to_string())?;
                     }
+                    EngineCommand::SetFixturesChannel {
+                        fixture_ids,
+                        channel_offset,
+                        value,
+                    } => {
+                        eng.set_fixtures_channel(&fixture_ids, channel_offset, value);
+                    }
                     EngineCommand::SetGroupLevel { group_id, value } => {
                         eng.set_group_level(&group_id, value)
                             .map_err(|e| e.to_string())?;
                     }
+                    EngineCommand::UpsertGroup { group } => {
+                        eng.upsert_group(group).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::DeleteGroup { group_id } => {
+                        eng.delete_group(&group_id).map_err(|e| e.to_string())?;
+                    }
                     EngineCommand::RecallScene { scene_id, fade_ms } => {
                         eng.recall_scene(&scene_id, now_ms, fade_ms)
                             .map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::CaptureScene {
+                        id,
+                        name,
+                        color_hint,
+                        fade_ms,
+                    } => {
+                        eng.capture_scene(id, name, color_hint, fade_ms)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::UpsertScene { scene } => {
+                        eng.upsert_scene(scene).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::DeleteScene { scene_id } => {
+                        eng.delete_scene(&scene_id).map_err(|e| e.to_string())?;
                     }
                     EngineCommand::StartChase { chase_id } => {
                         eng.start_chase(&chase_id, now_ms)
@@ -449,6 +542,16 @@ impl EngineHost {
                         eng.set_timeline_duration(duration_ms);
                     }
                     EngineCommand::SetTimeSource { source } => eng.set_time_source(source),
+                    EngineCommand::ApplyStagePreset { preset } => eng.apply_stage_preset(&preset),
+                    EngineCommand::UpsertStageSupport { support } => {
+                        eng.upsert_stage_support(support);
+                    }
+                    EngineCommand::DeleteStageSupport { support_id } => {
+                        eng.delete_stage_support(&support_id);
+                    }
+                    EngineCommand::UpsertFixturePlacement { placement } => {
+                        eng.upsert_fixture_placement(placement);
+                    }
                     EngineCommand::UpsertFixtureDef { fixture } => {
                         eng.upsert_fixture_def(fixture)
                             .map_err(|e| e.to_string())?;
@@ -475,6 +578,15 @@ impl EngineHost {
                     }
                     EngineCommand::LoadShow { show } => {
                         eng.set_show(show).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::LoadPatchFile { file } => {
+                        eng.load_patch_file(file).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::LoadStageFile { file } => {
+                        eng.load_stage_file(file).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::LoadTimelineFile { file } => {
+                        eng.load_timeline_file(file).map_err(|e| e.to_string())?;
                     }
                     EngineCommand::ResetDefaultShow => {
                         eng.set_show(ShowFile::default_club_show())

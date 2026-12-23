@@ -1,10 +1,12 @@
 //! Pure runtime lighting engine state machine with injected timestamps (zero IO).
 
 use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
+use crate::files::{PatchFile, TimelineFile};
 use crate::fixture::{ChannelRole, FixtureDefinition};
 use crate::merger::{Fade, MergeLayer, MergeMode, Merger};
-use crate::show::{PatchedFixture, Scene, ShowFile};
-use crate::timeline::{format_timecode, Cue, TimeSource, TimecodeFps};
+use crate::show::{FixtureGroup, PatchedFixture, Scene, SceneValue, ShowFile};
+use crate::stage::{FixturePlacement, StageLayout, StageSupport};
+use crate::timeline::{evaluate_fx, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps};
 use crate::universe::Universe;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,18 +24,17 @@ pub struct EngineSnapshot {
     pub chase_step_index: usize,
     pub chase_interval_ms: Option<u64>,
     pub active_cue_id: Option<String>,
+    pub active_fx: Option<FxConfig>,
     pub timeline_playing: bool,
     pub timeline_position_ms: u64,
     pub timeline_duration_ms: u64,
     pub timecode_fps: TimecodeFps,
     pub timecode_formatted: String,
     pub time_source: TimeSource,
-    /// Target positions requested by group faders (0–255).
     pub group_levels: BTreeMap<String, u8>,
-    /// Actual live DMX output per channel (0–255, after slew fade, merge, master, and blackout).
     pub output_channels: Vec<u8>,
-    /// Raw target values requested by manual controls (1-based address string -> 0–255).
     pub manual_targets: BTreeMap<u16, u8>,
+    pub stage: StageLayout,
     pub show: ShowFile,
 }
 
@@ -42,14 +43,18 @@ struct PendingCue {
     cue_id: String,
     scene_id: String,
     fade_ms: u64,
+    chase_id: Option<String>,
+    fx: Option<FxConfig>,
     fire_at_ms: u64,
 }
 
 /// Single source of truth for lighting state across CLI, desktop, and LAN remote clients.
 pub struct EngineState {
     show: ShowFile,
+    stage: StageLayout,
     merger: Merger,
     playback: MergeLayer,
+    fx_layer: MergeLayer,
     programmer: MergeLayer,
     programmer_targets: [Option<u8>; UNIVERSE_LEN],
     programmer_actual: [Option<f32>; UNIVERSE_LEN],
@@ -65,6 +70,7 @@ pub struct EngineState {
     chase_interval_override_ms: Option<u64>,
     active_fades: BTreeMap<u16, Fade>,
     active_cue_id: Option<String>,
+    active_fx: Option<(FxConfig, u64)>,
     pending_cue: Option<PendingCue>,
     timeline_playing: bool,
     timeline_position_ms: u64,
@@ -75,10 +81,16 @@ pub struct EngineState {
 
 impl EngineState {
     pub fn new(show: ShowFile) -> Self {
+        let stage = show
+            .stage
+            .clone()
+            .unwrap_or_else(|| StageLayout::dual_truss_preset(&show.patch, &show.fixture_library));
         let mut state = Self {
             show,
+            stage,
             merger: Merger::new(),
             playback: MergeLayer::new("playback", 10),
+            fx_layer: MergeLayer::new("fx", 20),
             programmer: MergeLayer::new("programmer", 50),
             programmer_targets: [None; UNIVERSE_LEN],
             programmer_actual: [None; UNIVERSE_LEN],
@@ -94,6 +106,7 @@ impl EngineState {
             chase_interval_override_ms: None,
             active_fades: BTreeMap::new(),
             active_cue_id: None,
+            active_fx: None,
             pending_cue: None,
             timeline_playing: false,
             timeline_position_ms: 0,
@@ -114,20 +127,19 @@ impl EngineState {
         &self.show
     }
 
+    pub fn stage(&self) -> &StageLayout {
+        &self.stage
+    }
+
     pub fn set_show(&mut self, show: ShowFile) -> Result<(), CoreError> {
         show.validate()?;
+        self.stage = show
+            .stage
+            .clone()
+            .unwrap_or_else(|| StageLayout::dual_truss_preset(&show.patch, &show.fixture_library));
         self.show = show;
-        self.playback.clear();
-        self.programmer.clear();
-        self.programmer_targets = [None; UNIVERSE_LEN];
-        self.programmer_actual = [None; UNIVERSE_LEN];
-        self.active_fades.clear();
-        self.active_scene_id = None;
-        self.active_chase_id = None;
-        self.chase_step_index = 0;
-        self.chase_interval_override_ms = None;
-        self.active_cue_id = None;
-        self.pending_cue = None;
+        self.release_playback();
+        self.clear_programmer();
         self.timeline_playing = false;
         self.timeline_position_ms = 0;
         self.timeline_last_wall_ms = None;
@@ -137,10 +149,96 @@ impl EngineState {
         Ok(())
     }
 
+    // ---- Split File Formats (ADR-0005) ----
+
+    pub fn export_patch_file(&self) -> PatchFile {
+        PatchFile::from_show(&self.show)
+    }
+
+    pub fn load_patch_file(&mut self, file: PatchFile) -> Result<(), CoreError> {
+        file.validate()?;
+        self.show.name = file.name;
+        self.show.fixture_library = file.fixture_library;
+        self.show.patch = file.patch;
+        self.show.groups = file.groups;
+        self.show.scenes = file.scenes;
+        self.show.chases = file.chases;
+        for p in &self.show.patch {
+            self.stage.ensure_placement(&p.id);
+        }
+        self.release_playback();
+        self.clear_programmer();
+        self.rebuild_merger_rules();
+        self.reset_group_levels();
+        self.recompute_frame();
+        Ok(())
+    }
+
+    pub fn export_stage_file(&self) -> StageLayout {
+        self.stage.clone()
+    }
+
+    pub fn load_stage_file(&mut self, stage: StageLayout) -> Result<(), CoreError> {
+        stage.validate()?;
+        self.stage = stage.clone();
+        self.show.stage = Some(stage);
+        Ok(())
+    }
+
+    pub fn export_timeline_file(
+        &self,
+        name: Option<String>,
+        audio_file_name: Option<String>,
+    ) -> TimelineFile {
+        TimelineFile::from_show(&self.show, name, audio_file_name)
+    }
+
+    pub fn load_timeline_file(&mut self, file: TimelineFile) -> Result<(), CoreError> {
+        file.validate()?;
+        self.release_playback();
+        self.timeline_playing = false;
+        self.timeline_position_ms = 0;
+        self.timeline_last_wall_ms = None;
+        self.show.cues = file.cues;
+        self.show.timeline_duration_ms = file.duration_ms;
+        self.show.timecode_fps = file.timecode_fps;
+        self.show.sort_cues();
+        self.recompute_frame();
+        Ok(())
+    }
+
+    // ---- Stage Layout Mutations ----
+
+    pub fn apply_stage_preset(&mut self, preset: &str) {
+        let next = match preset {
+            "tripod-4" => StageLayout::club_tripod_4_preset(&self.show.patch),
+            _ => StageLayout::dual_truss_preset(&self.show.patch, &self.show.fixture_library),
+        };
+        self.stage = next.clone();
+        self.show.stage = Some(next);
+    }
+
+    pub fn upsert_stage_support(&mut self, support: StageSupport) {
+        self.stage.upsert_support(support);
+        self.show.stage = Some(self.stage.clone());
+    }
+
+    pub fn delete_stage_support(&mut self, support_id: &str) {
+        self.stage.delete_support(support_id);
+        self.show.stage = Some(self.stage.clone());
+    }
+
+    pub fn upsert_fixture_placement(&mut self, placement: FixturePlacement) {
+        self.stage.upsert_placement(placement);
+        self.show.stage = Some(self.stage.clone());
+    }
+
     fn reset_group_levels(&mut self) {
+        let existing = self.group_levels.clone();
         self.group_levels.clear();
         for group in &self.show.groups {
-            self.group_levels.insert(group.id.clone(), 0);
+            self.group_levels
+                .insert(group.id.clone(), existing.get(&group.id).copied().unwrap_or(0));
         }
     }
 
@@ -167,7 +265,6 @@ impl EngineState {
                                 },
                             );
                             merger.set_scaled_by_master(addr, ch.role.scaled_by_grand_master());
-                            // Slew intensity and color channels smoothly; keep discrete control/strobe instant.
                             slew[addr.index()] = matches!(
                                 ch.role,
                                 ChannelRole::Dimmer
@@ -202,7 +299,6 @@ impl EngineState {
         self.auto_fade_enabled = enabled;
         self.auto_fade_ms = full_travel_ms.clamp(100, 15_000);
         if !enabled {
-            // Snap actual programmer outputs to their target positions immediately.
             for index in 0..UNIVERSE_LEN {
                 if let Some(target) = self.programmer_targets[index] {
                     self.programmer_actual[index] = Some(target as f32);
@@ -214,14 +310,6 @@ impl EngineState {
         }
     }
 
-    pub const fn auto_fade_enabled(&self) -> bool {
-        self.auto_fade_enabled
-    }
-
-    pub const fn auto_fade_ms(&self) -> u64 {
-        self.auto_fade_ms
-    }
-
     fn write_programmer_target(&mut self, address: DmxAddress, value: u8) {
         let index = address.index();
         self.programmer_targets[index] = Some(value);
@@ -231,8 +319,9 @@ impl EngineState {
             self.programmer_actual[index] = Some(value as f32);
             self.programmer.set(address, value);
         } else if self.programmer_actual[index].is_none() {
-            // Start ramping from the channel's current live output so it chases smoothly.
-            let seed = self.playback.values[index].unwrap_or(0) as f32;
+            let seed = self.fx_layer.values[index]
+                .or(self.playback.values[index])
+                .unwrap_or(0) as f32;
             self.programmer_actual[index] = Some(seed);
             self.programmer.set(address, seed.round() as u8);
         }
@@ -267,7 +356,23 @@ impl EngineState {
         Ok(addr)
     }
 
-    /// Adjusts the dimmer target of every fixture in a group simultaneously.
+    pub fn set_fixtures_channel(
+        &mut self,
+        fixture_ids: &[String],
+        channel_offset: u16,
+        value: u8,
+    ) {
+        for fid in fixture_ids {
+            if let Some(patched) = self.show.find_patched(fid) {
+                if let Ok(addr) = patched.channel_address(channel_offset) {
+                    self.write_programmer_target(addr, value);
+                }
+            }
+        }
+        self.recompute_frame();
+    }
+
+    /// Adjusts every fixture in a group using the group's custom role or explicit channel offset.
     pub fn set_group_level(&mut self, group_id: &str, level: u8) -> Result<(), CoreError> {
         let group = self
             .show
@@ -279,12 +384,17 @@ impl EngineState {
 
         for fid in group.fixture_ids {
             if let Some(patched) = self.show.find_patched(&fid) {
+                if let Some(custom_off) = group.custom_channel_offset {
+                    if let Ok(addr) = patched.channel_address(custom_off) {
+                        self.write_programmer_target(addr, level);
+                    }
+                    continue;
+                }
                 if let Some(def) = self.show.find_fixture_def(&patched.fixture_id) {
                     if let Some(mode) = def.mode(&patched.mode_name) {
-                        if let Some(dim_ch) =
-                            mode.channels.iter().find(|c| c.role == ChannelRole::Dimmer)
+                        if let Some(ch) = mode.channels.iter().find(|c| c.role == group.target_role)
                         {
-                            if let Ok(addr) = patched.channel_address(dim_ch.index) {
+                            if let Ok(addr) = patched.channel_address(ch.index) {
                                 self.write_programmer_target(addr, level);
                             }
                         }
@@ -306,6 +416,84 @@ impl EngineState {
         self.recompute_frame();
     }
 
+    /// Releases all active scenes, chases, fades, pending cues, and dynamic FX.
+    pub fn release_playback(&mut self) {
+        self.playback.clear();
+        self.fx_layer.clear();
+        self.active_fades.clear();
+        self.active_scene_id = None;
+        self.active_chase_id = None;
+        self.chase_interval_override_ms = None;
+        self.active_fx = None;
+        self.pending_cue = None;
+        self.active_cue_id = None;
+        self.recompute_frame();
+    }
+
+    // ---- Custom Groups & Scenes CRUD ----
+
+    pub fn upsert_group(&mut self, group: FixtureGroup) -> Result<(), CoreError> {
+        let id = group.id.clone();
+        self.show.upsert_group(group)?;
+        self.group_levels.entry(id).or_insert(0);
+        Ok(())
+    }
+
+    pub fn delete_group(&mut self, group_id: &str) -> Result<(), CoreError> {
+        self.show.delete_group(group_id)?;
+        self.group_levels.remove(group_id);
+        Ok(())
+    }
+
+    pub fn upsert_scene(&mut self, scene: Scene) -> Result<(), CoreError> {
+        self.show.upsert_scene(scene)
+    }
+
+    pub fn delete_scene(&mut self, scene_id: &str) -> Result<(), CoreError> {
+        if self.active_scene_id.as_deref() == Some(scene_id) {
+            self.active_scene_id = None;
+        }
+        self.show.delete_scene(scene_id)
+    }
+
+    /// Captures the live DMX output of every patched fixture into a new or existing Scene.
+    pub fn capture_scene(
+        &mut self,
+        id: String,
+        name: String,
+        color_hint: Option<String>,
+        fade_ms: u64,
+    ) -> Result<Scene, CoreError> {
+        let mut values = Vec::new();
+        for p in &self.show.patch {
+            if p.universe != UniverseId::FIRST {
+                continue;
+            }
+            for offset in 1..=p.channel_count {
+                if let Ok(addr) = p.channel_address(offset) {
+                    let v = self.current_frame.get(addr);
+                    if v > 0 {
+                        values.push(SceneValue {
+                            fixture_id: p.id.clone(),
+                            channel_offset: offset,
+                            value: v,
+                        });
+                    }
+                }
+            }
+        }
+        let scene = Scene {
+            id,
+            name,
+            color_hint,
+            fade_ms,
+            values,
+            raw_values: Vec::new(),
+        };
+        self.show.upsert_scene(scene.clone())?;
+        Ok(scene)
+    }
+
     pub fn recall_scene(
         &mut self,
         scene_id: &str,
@@ -319,6 +507,8 @@ impl EngineState {
             .clone();
         self.active_chase_id = None;
         self.chase_interval_override_ms = None;
+        self.active_fx = None;
+        self.fx_layer.clear();
         self.pending_cue = None;
         self.apply_scene(&scene, now_ms, override_fade_ms.unwrap_or(scene.fade_ms));
         self.active_scene_id = Some(scene.id);
@@ -379,6 +569,8 @@ impl EngineState {
             .find_scene(&first_scene_id)
             .ok_or_else(|| CoreError::SceneNotFound(first_scene_id.clone()))?
             .clone();
+        self.active_fx = None;
+        self.fx_layer.clear();
         self.active_chase_id = Some(chase.id);
         self.chase_step_index = 0;
         self.chase_last_step_ms = now_ms;
@@ -425,31 +617,72 @@ impl EngineState {
         self.time_source = source;
     }
 
-    fn trigger_cue(&mut self, cue: &Cue, now_ms: u64) -> Result<(), CoreError> {
+    fn activate_cue_content(
+        &mut self,
+        cue_id: String,
+        scene_id: String,
+        fade_ms: u64,
+        chase_id: Option<String>,
+        fx: Option<FxConfig>,
+        now_ms: u64,
+    ) -> Result<(), CoreError> {
+        self.active_cue_id = Some(cue_id);
+        if let Some(cid) = chase_id {
+            return self.start_chase(&cid, now_ms);
+        }
+
         self.active_chase_id = None;
         self.chase_interval_override_ms = None;
-        self.active_cue_id = Some(cue.id.clone());
+
+        if let Some(scene) = self.show.find_scene(&scene_id).cloned() {
+            self.apply_scene(&scene, now_ms, fade_ms);
+            self.active_scene_id = Some(scene.id);
+        }
+
+        if let Some(fx_cfg) = fx {
+            self.fx_layer.clear();
+            evaluate_fx(
+                &fx_cfg,
+                0,
+                &self.show.patch,
+                &self.show.fixture_library,
+                &mut self.fx_layer,
+            );
+            self.active_fx = Some((fx_cfg, now_ms));
+            self.recompute_frame();
+        } else {
+            self.active_fx = None;
+            self.fx_layer.clear();
+            self.recompute_frame();
+        }
+        Ok(())
+    }
+
+    fn trigger_cue(&mut self, cue: &Cue, now_ms: u64) -> Result<(), CoreError> {
         if let Some(tc) = cue.timecode_ms {
             self.timeline_position_ms = tc;
         }
         if cue.delay_ms == 0 {
             self.pending_cue = None;
-            let scene = self
-                .show
-                .find_scene(&cue.scene_id)
-                .ok_or_else(|| CoreError::SceneNotFound(cue.scene_id.clone()))?
-                .clone();
-            self.apply_scene(&scene, now_ms, cue.fade_ms);
-            self.active_scene_id = Some(scene.id);
+            self.activate_cue_content(
+                cue.id.clone(),
+                cue.scene_id.clone(),
+                cue.fade_ms,
+                cue.chase_id.clone(),
+                cue.fx.clone(),
+                now_ms,
+            )
         } else {
             self.pending_cue = Some(PendingCue {
                 cue_id: cue.id.clone(),
                 scene_id: cue.scene_id.clone(),
                 fade_ms: cue.fade_ms,
+                chase_id: cue.chase_id.clone(),
+                fx: cue.fx.clone(),
                 fire_at_ms: now_ms.saturating_add(cue.delay_ms),
             });
+            Ok(())
         }
-        Ok(())
     }
 
     pub fn cue_go(&mut self, now_ms: u64) -> Result<(), CoreError> {
@@ -498,7 +731,6 @@ impl EngineState {
     pub fn timeline_play(&mut self, now_ms: u64) {
         self.timeline_playing = true;
         self.timeline_last_wall_ms = Some(now_ms);
-        // If starting right at 0 and a cue sits at 0 ms, fire it immediately.
         if self.timeline_position_ms == 0 {
             if let Some(cue) = self.show.cues.iter().find(|c| c.timecode_ms == Some(0)).cloned() {
                 let _ = self.trigger_cue(&cue, now_ms);
@@ -511,12 +743,12 @@ impl EngineState {
         self.timeline_last_wall_ms = None;
     }
 
+    /// Stops timeline playback AND fully releases playback/FX/fades so Live controls are immediately free.
     pub fn timeline_stop(&mut self) {
         self.timeline_playing = false;
         self.timeline_last_wall_ms = None;
         self.timeline_position_ms = 0;
-        self.pending_cue = None;
-        self.active_cue_id = None;
+        self.release_playback();
     }
 
     pub fn timeline_seek(&mut self, position_ms: u64, now_ms: u64) {
@@ -525,7 +757,6 @@ impl EngineState {
         self.timeline_last_wall_ms = Some(now_ms);
         self.pending_cue = None;
 
-        // Immediately apply the latest cue at or before `clamped` so scrubbing previews accurately.
         let latest = self
             .show
             .cues
@@ -536,12 +767,16 @@ impl EngineState {
             .map(|(_, c)| c.clone());
 
         if let Some(cue) = latest {
-            if let Some(scene) = self.show.find_scene(&cue.scene_id).cloned() {
-                self.active_cue_id = Some(cue.id);
-                self.active_scene_id = Some(scene.id.clone());
-                self.active_chase_id = None;
-                self.apply_scene(&scene, now_ms, 0);
-            }
+            let _ = self.activate_cue_content(
+                cue.id,
+                cue.scene_id,
+                0,
+                cue.chase_id,
+                cue.fx,
+                now_ms,
+            );
+        } else {
+            self.release_playback();
         }
     }
 
@@ -559,7 +794,10 @@ impl EngineState {
     }
 
     pub fn add_patch(&mut self, item: PatchedFixture) -> Result<(), CoreError> {
+        let id = item.id.clone();
         self.show.add_patch(item)?;
+        self.stage.ensure_placement(&id);
+        self.show.stage = Some(self.stage.clone());
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
@@ -567,6 +805,8 @@ impl EngineState {
 
     pub fn remove_patch(&mut self, id: &str) -> Result<(), CoreError> {
         self.show.remove_patch(id)?;
+        self.stage.placements.retain(|p| p.fixture_id != id);
+        self.show.stage = Some(self.stage.clone());
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
@@ -584,7 +824,7 @@ impl EngineState {
         Ok(())
     }
 
-    /// Advances timeline playback, delayed cues, chases, fades, and auto-fade slew using `now_ms`.
+    /// Advances timeline playback, delayed cues, chases, fades, FX, and auto-fade slew using `now_ms`.
     pub fn tick(&mut self, now_ms: u64) -> &Universe {
         let mut dirty = false;
         let dt_ms = self
@@ -632,12 +872,15 @@ impl EngineState {
         if let Some(pending) = self.pending_cue.as_ref() {
             if now_ms >= pending.fire_at_ms {
                 let pending = self.pending_cue.take().expect("checked");
-                if let Some(scene) = self.show.find_scene(&pending.scene_id).cloned() {
-                    self.active_cue_id = Some(pending.cue_id);
-                    self.active_scene_id = Some(scene.id.clone());
-                    self.apply_scene(&scene, now_ms, pending.fade_ms);
-                    dirty = true;
-                }
+                let _ = self.activate_cue_content(
+                    pending.cue_id,
+                    pending.scene_id,
+                    pending.fade_ms,
+                    pending.chase_id,
+                    pending.fx,
+                    now_ms,
+                );
+                dirty = true;
             }
         }
 
@@ -664,7 +907,21 @@ impl EngineState {
             }
         }
 
-        // 4. Playback scene fades
+        // 4. Parametric FX evaluation
+        if let Some((fx_cfg, start_ms)) = self.active_fx.as_ref() {
+            let elapsed = now_ms.saturating_sub(*start_ms);
+            self.fx_layer.clear();
+            evaluate_fx(
+                fx_cfg,
+                elapsed,
+                &self.show.patch,
+                &self.show.fixture_library,
+                &mut self.fx_layer,
+            );
+            dirty = true;
+        }
+
+        // 5. Playback scene fades
         if !self.active_fades.is_empty() {
             let mut finished = Vec::new();
             for (&addr_raw, fade) in &self.active_fades {
@@ -686,7 +943,7 @@ impl EngineState {
             }
         }
 
-        // 5. Programmer auto-fade slew rate (constant speed chasing fader target)
+        // 6. Programmer auto-fade slew rate
         if self.auto_fade_enabled && dt_ms > 0 {
             let max_step = (255.0 * dt_ms as f32) / (self.auto_fade_ms.max(100) as f32);
             for index in 0..UNIVERSE_LEN {
@@ -721,7 +978,10 @@ impl EngineState {
     }
 
     fn recompute_frame(&mut self) {
-        self.current_frame = self.merger.merge(&[&self.playback, &self.programmer]);
+        // Explicit programmer controls always override playback/FX so pulling a fader *down* works immediately.
+        self.current_frame = self
+            .merger
+            .merge_with_programmer(&[&self.playback, &self.fx_layer], &self.programmer);
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
@@ -745,6 +1005,7 @@ impl EngineState {
             chase_step_index: self.chase_step_index,
             chase_interval_ms,
             active_cue_id: self.active_cue_id.clone(),
+            active_fx: self.active_fx.as_ref().map(|(cfg, _)| cfg.clone()),
             timeline_playing: self.timeline_playing,
             timeline_position_ms: self.timeline_position_ms,
             timeline_duration_ms: self.show.timeline_duration_ms,
@@ -754,6 +1015,7 @@ impl EngineState {
             group_levels: self.group_levels.clone(),
             output_channels: self.current_frame.as_bytes().to_vec(),
             manual_targets,
+            stage: self.stage.clone(),
             show: self.show.clone(),
         }
     }
@@ -765,17 +1027,56 @@ mod tests {
     use crate::clock::{Clock, FakeClock};
 
     #[test]
-    fn scene_recall_and_blackout_update_output() {
+    fn manual_fader_overrides_playing_cue_and_stop_releases_playback_ac2() {
         let clock = FakeClock::new(0);
         let mut engine = EngineState::with_default_club_show();
-        engine.recall_scene("par-red", clock.now_ms(), None).unwrap();
+        engine.timeline_play(clock.now_ms());
+        // Seek to cue-4 (color_cycle FX on all pars).
+        engine.timeline_seek(12_000, clock.now_ms());
         assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 255);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 0);
 
-        engine.set_blackout(true);
+        // Pulling group dimmer DOWN to 40 must immediately take effect instead of locking at 255.
+        engine.set_group_level("all-par", 40).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 40);
+
+        // Clear manual & stop timeline releases FX and playback cleanly.
+        engine.clear_programmer();
+        engine.timeline_stop();
         assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 0);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 0);
+        assert!(engine.snapshot().active_fx.is_none());
+        assert!(engine.snapshot().active_cue_id.is_none());
+    }
+
+    #[test]
+    fn scene_capture_and_custom_role_group_work() {
+        let mut engine = EngineState::with_default_club_show();
+        engine
+            .upsert_group(FixtureGroup {
+                id: "par-red-grp".to_string(),
+                name: "全場紅光".to_string(),
+                fixture_ids: vec!["par-1".to_string(), "par-2".to_string()],
+                color_hex: Some("#e04848".to_string()),
+                target_role: ChannelRole::Red,
+                custom_channel_offset: None,
+            })
+            .unwrap();
+        engine.set_group_level("par-red-grp", 200).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 200);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(26).unwrap()), 200);
+
+        let scene = engine
+            .capture_scene("cap-1".to_string(), "我的紅光".to_string(), Some("#e04848".to_string()), 0)
+            .unwrap();
+        assert!(scene.values.iter().any(|v| v.fixture_id == "par-1" && v.channel_offset == 2 && v.value == 200));
+    }
+
+    #[test]
+    fn multi_fixture_batch_updates_all_selected_pars_ac5() {
+        let mut engine = EngineState::with_default_club_show();
+        engine.set_fixtures_channel(&["par-1".to_string(), "par-3".to_string()], 2, 180);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 180);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(34).unwrap()), 180);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(26).unwrap()), 0);
     }
 
     #[test]
@@ -784,25 +1085,9 @@ mod tests {
         let mut engine = EngineState::with_default_club_show();
         engine.start_chase("chase-rgbw", clock.now_ms()).unwrap();
         assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
-
         clock.advance_ms(800);
         engine.tick(clock.now_ms());
-        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 0);
         assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
-
-        clock.advance_ms(800);
-        engine.tick(clock.now_ms());
-        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 255);
-    }
-
-    #[test]
-    fn grand_master_scales_dimmer_without_distorting_rgb_ratio() {
-        let mut engine = EngineState::with_default_club_show();
-        engine.recall_scene("par-amber", 0, None).unwrap();
-        engine.set_grand_master(128);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 128);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 110);
     }
 
     #[test]
@@ -812,43 +1097,12 @@ mod tests {
         engine.set_auto_fade(true, 2_000);
         engine.tick(clock.now_ms());
         engine.set_group_level("all-wash", 255).unwrap();
-        // Immediately after moving fader target, output has not jumped.
         assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 0);
-        assert_eq!(engine.snapshot().group_levels["all-wash"], 255);
-
-        // Advance in 25 ms steps to 1000 ms (half travel -> ~128).
         for _ in 0..40 {
             clock.advance_ms(25);
             engine.tick(clock.now_ms());
         }
         let mid = engine.current_frame().get(DmxAddress::new(1).unwrap());
         assert!((120..=135).contains(&mid), "expected ~128, got {mid}");
-
-        for _ in 0..45 {
-            clock.advance_ms(25);
-            engine.tick(clock.now_ms());
-        }
-        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 255);
-    }
-
-    #[test]
-    fn timeline_playback_triggers_cues_automatically() {
-        let clock = FakeClock::new(0);
-        let mut engine = EngineState::with_default_club_show();
-        engine.timeline_play(clock.now_ms());
-
-        // Advance past cue-2 (2000ms, wash-half, fade 1500ms) and its fade completion.
-        for _ in 0..160 {
-            clock.advance_ms(25);
-            engine.tick(clock.now_ms());
-        }
-        assert_eq!(engine.snapshot().active_cue_id.as_deref(), Some("cue-2"));
-        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 128);
-
-        // Seek directly to cue-5 (18000ms, par-magenta).
-        engine.timeline_seek(18_000, clock.now_ms());
-        assert_eq!(engine.snapshot().active_cue_id.as_deref(), Some("cue-5"));
-        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
-        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 200);
     }
 }

@@ -1,7 +1,7 @@
 ---
 id: SPEC-0006
 title: 自訂 3D 舞台、動態燈表效果、拆分檔案格式與現場編輯強化
-status: in-progress
+status: done
 phase: 4
 created: 2026-12-23
 updated: 2026-12-23

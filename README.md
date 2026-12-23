@@ -6,7 +6,7 @@
 
 ## 快速開始（Windows）
 
-1. 到 [Releases](../../releases) 下載最新 **`dmx-desktop.exe`**。
+1. 到 [GitHub Releases](https://github.com/haohao-0725/DMX512-USB/releases) 下載最新 **`dmx-desktop.exe`**。
 2. 第一次連接 CYL-6602 時，請依 **[Windows 安裝與 CYL-6602 驅動設定指南](docs/windows-setup.md)** 以 [Zadig](https://zadig.akeo.ie/) 將 `USBDMX512`（`2008:1066`）綁定至微軟內建 **WinUSB**。
 3. 平板連上同一個 Wi-Fi 後，以瀏覽器開啟軟體顯示的 `http://<區網IP>:17412/remote` 即可多點觸控遙控。
 

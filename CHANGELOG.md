@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 ### Added
 
 - 建立 repo 架構：agent 指引、git hooks、文件規範、spec / ADR 模板

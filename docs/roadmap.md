@@ -21,7 +21,7 @@ flowchart LR
 - [x] 確認 Windows 目前對它綁定的 driver（無 driver / Problem Code 28；原廠為 libusb-win32 1.2.2.0）
 - [x] 若有原廠驅動 / 軟體，歸檔記錄版本（本機 `origin_data_ref/` 已 gitignore，索引見 [vendor/README.md](../hardware/cyl-6602/vendor/README.md)）
 - [x] 綁定 WinUSB 並實機驗證客製 uDMX 衍生協定 USB 層（`0x11` 握手通過、512 B 實測 `52.5 fps`，見 [usb-protocol.md](../hardware/cyl-6602/usb-protocol.md)）
-- [x] 用邏輯分析儀或接燈確認 DMX 實際輸出值、錯誤 `bRequest` / 非 0 `wIndex` 與 OUT1 / OUT2 鏡像關係（[nanoDLA 驗證](research/2026-12-23-nanodla-dmx-verification.md)：時序全過，但發現**兩口極性反相**與 **`OUT1 Pin 7` 異常 `0.38 V`**）
+- [x] 用邏輯分析儀或接燈確認 DMX 實際輸出值、錯誤 `bRequest` / 非 0 `wIndex` 與 OUT1 / OUT2 鏡像關係（[nanoDLA 驗證](research/2026-12-23-nanodla-dmx-verification.md)：兩口差動皆健康，但原裝接法對 `3-1-2` 排座**極性反相**，需對調排線左 ↔ 右）
 - [x] 確認 USB 端與 DMX 端是否真的電氣隔離（**無隔離**：背面無隔離電源，VCC/GND 導通）
 - [x] 確認 XLR 1 / 2 / 3 接腳對應（**標準 DMX512**：`1=GND, 2=Data−, 3=Data+`，`2↔3 = 140 Ω`）
 - [x] （選做）用邏輯分析儀量測 break / MAB / 幀率（`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`）

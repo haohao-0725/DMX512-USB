@@ -16,4 +16,4 @@
 - 將本機原廠光碟 `origin_data_ref/` 加入 `.gitignore` 並建立索引
 - 新增 `tools/usb-probe/`（純 Python + 原生 WinUSB），實測通過 `Sun-light` 字串、`0x11` 握手與 512-byte 連續傳輸（`52.5 fps`）
 - 新增 `tools/dmx-capture/`（搭配 nanoDLA / `sigrok-cli`）完成 DMX512 閉環驗證：`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots 精準吻合、`OUT1`/`OUT2` 同步鏡像，並發現韌體支援 `rand^0x01` 單通道寫入
-- 查明 CYL-6602 兩項實際硬體問題：兩口輸出極性反相（`Pin 4=4.00 V`，`XLR 2` 正相 / `XLR 3` 反相）且 `OUT1` `SN75176BP #1 Pin 7 (B)` 異常偏低（`0.38 V`）；驗證 `OUT2` 差動 99.58% 互補健康與紅燈為下 cmd 時閃一下
+- 查明 CYL-6602 原裝接法極性反相：兩條 3-pin 排線皆健康（`OUT1` 99.994%、`OUT2` 99.58% 互補）且左 / 中 / 右為 `Data− / GND / Data+`，對子板 `3-1-2` 排座導致 `XLR 2`/`3` 反相；確認紅燈為下 cmd 時閃一下

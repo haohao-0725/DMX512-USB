@@ -1,7 +1,7 @@
 ---
 id: ADR-0004
 title: 平板 / 行動裝置控制策略
-status: proposed
+status: accepted
 date: 2026-12-22
 related: [ADR-0003]
 ---
@@ -43,9 +43,14 @@ related: [ADR-0003]
 
 ## 決策
 
-**待使用者決定。** 建議：先做 A（Phase 5），C 作為後續（Phase 6），B 可作為早期快速測試手段，D 放 backlog。
+選擇 **選項 A：LAN Web 遙控（筆電跑 engine + 內嵌 HTTP/WebSocket server，平板使用瀏覽器連線）** 作為主要方案；選項 C（Android USB OTG 單機）保留為後續 Phase 5。
+
+- 延遲與多點觸控評估：專用 Wi-Fi 路由器下 WebSocket 單包僅數十 bytes，延遲約 `2–10 ms`（遠低於 DMX 幀週期 `22.7 ms`）；前端推桿使用 Pointer Events API（依 `pointerId` 分別追蹤）與 `touch-action: none`，支援多指同時操作。
+- 斷線行為：engine 持續以筆電狀態輸出，不因 Wi-Fi 斷線熄燈或跳動；平板重連後同步完整狀態。
+- 安全邊界：僅預設綁定區網介面並顯示連線網址 / QR Code；可設定簡單 PIN（選用）。
 
 ## 後果
 
-- 選 A：engine 需要提供區網控制 API（例如 WebSocket），並設計身分驗證以外的簡單保護（例如只在指定網段開放）。
-- 選 C：core 必須能在 Android 上執行，影響 ADR-0003。
+- 筆電端需內嵌 `axum` HTTP/WebSocket 服務（見 [ADR-0003](0003-tech-stack.md)）。
+- 平板端無須安裝 App；iPad Safari 與 Android Chrome 皆可使用。
+- 若實測 LAN 手感仍不符預期，再評估選項 C（Android 原生 App，共用 Rust `core/`）。

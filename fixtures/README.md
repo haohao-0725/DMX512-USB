@@ -1,19 +1,14 @@
 # fixtures/
 
-燈庫：燈具定義檔（資料，不是程式碼）。
+燈庫：燈具定義檔（JSON，帶 `schemaVersion: 1`）。
 
-## 規劃
+- Schema：[schema/fixture.schema.json](schema/fixture.schema.json)
+- 預設內建三款社團常用燈具：
 
-- 一個燈具一個檔案：`<manufacturer>/<model>.<ext>`，檔名小寫 kebab-case
-- 文字格式（JSON 或 YAML），帶 `schemaVersion`
-- schema 定義在 `fixtures/schema/`（格式決定時以 ADR 記錄）
-- 考慮相容或可匯入 [Open Fixture Library](https://open-fixture-library.org/) 與 QLC+ `.qxf`
+| 檔案 | 燈具 | Channel 數 | 備註 |
+| --- | --- | --- | --- |
+| [generic/wash-2ch.json](generic/wash-2ch.json) | 面光燈 2ch | 2 | 亮度、閃爍 |
+| [generic/par-rgbw-8ch.json](generic/par-rgbw-8ch.json) | RGBW 彩光燈 8ch | 8 | 亮度、紅、綠、藍、白、閃爍、自動變色速度、變色巨集（`discrete-rgbw` 分區固定色燈珠） |
+| [generic/beam-230w-7r-16ch.json](generic/beam-230w-7r-16ch.json) | Beam 230W 7R 16ch | 16 | 常見 Sharpy 風格標準 16ch 配置（實燈接入後可微調） |
 
-## 一個燈具定義至少要有
-
-- 製造商、型號
-- 一或多個 mode，每個 mode 的 channel 列表
-- 每個 channel 的 attribute（Dimmer、Red、Pan…）、預設值、是否 16-bit（coarse / fine）
-- 可選：數值區段的意義（例如 gobo 0–9 = open、10–19 = gobo 1）
-
-狀態：格式未定（Phase 2）。
+桌面軟體內可直接新增、編輯、刪除自訂燈庫，並另存／匯入 JSON。

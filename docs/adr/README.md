@@ -24,5 +24,5 @@
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | 使用 ADR 記錄技術決策 | accepted |
 | [0002](0002-repository-layout.md) | Repo 目錄結構 | accepted |
-| [0003](0003-tech-stack.md) | 技術棧選擇 | proposed |
-| [0004](0004-remote-control-strategy.md) | 平板 / 行動裝置控制策略 | proposed |
+| [0003](0003-tech-stack.md) | 技術棧選擇（Rust + Tauri 2 + Web 前端） | accepted |
+| [0004](0004-remote-control-strategy.md) | 平板 / 行動裝置控制策略（LAN Web 多點觸控優先） | accepted |

@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 
 - 實作 [SPEC-0007](docs/specs/SPEC-0007-dynamic-scope-multilayer-cue-and-audio-path.md)：

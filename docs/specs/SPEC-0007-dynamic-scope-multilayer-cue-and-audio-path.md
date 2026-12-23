@@ -1,7 +1,7 @@
 ---
 id: SPEC-0007
 title: 動態覆蓋目標、多層 FX Cue 與音檔路徑自動連結
-status: in-progress
+status: done
 phase: 4
 created: 2026-12-23
 updated: 2026-12-23

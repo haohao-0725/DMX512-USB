@@ -5,8 +5,14 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
+- 範例燈表 [`docs/examples/pay-money-to-my-pain-home.dmxtimeline.json`](docs/examples/README.md)（依 `Pay money To my Pain - Home.mp3` 實際能量曲線與段落轉折編排 22 個 Cue 與 280 筆波形點，不含受版權保護的音檔）
+- macOS Universal（Apple Silicon + Intel）支援與打包設定：`apps/desktop/src-tauri/icons/icon.icns`、`Info.plist`（音訊裝置名稱與區域網路權限說明）、`tauri.conf.json` macOS bundle 設定與 `minimumSystemVersion: 11.0`
+- GitHub Actions 雙平台自動發布工作流程（`.github/workflows/release.yml`），同步建置並發布 Windows `dmx-desktop.exe` 與 macOS `DMX512-USB_<version>_universal.dmg`
+- 新增 [macOS 安裝與使用指南](docs/macos-setup.md) 並更新 [Windows 安裝與驅動指南](docs/windows-setup.md) 與 [README.md](README.md)
 - 燈表覆蓋軌道選項（`TimelineScope`：`面光` / `彩燈` / `Beam` / `其他`），可設定單首燈表只控管指定燈種並隨 `*.dmxtimeline.json` 儲存，未勾選燈種維持手動控制
 - 全域浮動播放控制列（`FloatingPlaybackBar`）：燈表播放中或暫停於曲中時，於畫面下方疊加顯示時間碼、作用中 Cue、覆蓋軌道摘要、進度拖曳軸與「暫停 / 繼續」「停止並釋放」，並自動鎖定受控管的現場推桿、場景與輪替面板
 - 空白鍵全域播放 / 暫停快捷鍵（自動略過輸入框與按鈕聚焦）

@@ -5,6 +5,7 @@ import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import {
   CHANNEL_ROLE_LABELS,
+  isFixtureInTimelineScope,
   type ChannelRole,
   type ConsoleSnapshot,
   type DisplayUnit,
@@ -100,18 +101,9 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
 
   const timelineLocked = engine.timelinePlaying;
   const scope = engine.timelineScope;
-  const isCategoryLocked = (cat?: string) => {
-    if (!timelineLocked) return false;
-    if (cat === 'wash') return scope.wash;
-    if (cat === 'par') return scope.par;
-    if (cat === 'moving-head') return scope.movingHead;
-    return scope.other;
-  };
   const isFixtureLocked = (fixtureId: string) => {
     if (!timelineLocked) return false;
-    const patched = show.patch.find((p) => p.id === fixtureId);
-    const def = patched ? show.fixtureLibrary.find((f) => f.id === patched.fixtureId) : undefined;
-    return isCategoryLocked(def?.category);
+    return isFixtureInTimelineScope(scope, fixtureId, show.groups);
   };
 
   const activeSelected = selectedFixtureIds.filter((id) => show.patch.some((p) => p.id === id));
@@ -377,7 +369,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
           {primaryFixture && primaryMode ? (
             <section
               className={`surface-card p-4 ${
-                isCategoryLocked(primaryDef?.category) ? 'opacity-60 pointer-events-none' : ''
+                isFixtureLocked(primaryFixture.id) ? 'opacity-60 pointer-events-none' : ''
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -397,7 +389,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                           primaryFixture.address + primaryFixture.channelCount - 1
                         }`}
                   </span>
-                  {isCategoryLocked(primaryDef?.category) ? (
+                  {isFixtureLocked(primaryFixture.id) ? (
                     <span className="text-[11px] rounded bg-[rgba(217,146,46,0.2)] text-[#d9922e] px-2 py-0.5">
                       燈表播放控管中
                     </span>

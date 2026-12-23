@@ -2,12 +2,12 @@
 
 use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 use crate::files::{PatchFile, TimelineFile};
-use crate::fixture::{ChannelRole, FixtureCategory, FixtureDefinition};
+use crate::fixture::{ChannelRole, FixtureDefinition};
 use crate::merger::{Fade, MergeLayer, MergeMode, Merger};
 use crate::show::{FixtureGroup, PatchedFixture, Scene, SceneValue, ShowFile};
 use crate::stage::{FixturePlacement, StageLayout, StageSupport};
 use crate::timeline::{
-    evaluate_fx, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps, TimelineScope,
+    evaluate_fx_layers, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps, TimelineScope,
 };
 use crate::universe::Universe;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ pub struct EngineSnapshot {
     pub chase_interval_ms: Option<u64>,
     pub active_cue_id: Option<String>,
     pub active_fx: Option<FxConfig>,
+    pub active_fx_layers: Vec<FxConfig>,
     pub timeline_playing: bool,
     pub timeline_position_ms: u64,
     pub timeline_duration_ms: u64,
@@ -47,7 +48,7 @@ struct PendingCue {
     scene_id: String,
     fade_ms: u64,
     chase_id: Option<String>,
-    fx: Option<FxConfig>,
+    fx_layers: Vec<FxConfig>,
     fire_at_ms: u64,
 }
 
@@ -73,7 +74,7 @@ pub struct EngineState {
     chase_interval_override_ms: Option<u64>,
     active_fades: BTreeMap<u16, Fade>,
     active_cue_id: Option<String>,
-    active_fx: Option<(FxConfig, u64)>,
+    active_fx_layers: Option<(Vec<FxConfig>, u64)>,
     pending_cue: Option<PendingCue>,
     timeline_playing: bool,
     timeline_position_ms: u64,
@@ -110,7 +111,7 @@ impl EngineState {
             chase_interval_override_ms: None,
             active_fades: BTreeMap::new(),
             active_cue_id: None,
-            active_fx: None,
+            active_fx_layers: None,
             pending_cue: None,
             timeline_playing: false,
             timeline_position_ms: 0,
@@ -196,7 +197,7 @@ impl EngineState {
         audio_file_name: Option<String>,
     ) -> TimelineFile {
         let mut file = TimelineFile::from_show(&self.show, name, audio_file_name);
-        file.scope = self.timeline_scope;
+        file.scope = self.timeline_scope.clone();
         file
     }
 
@@ -210,6 +211,7 @@ impl EngineState {
         self.show.timeline_duration_ms = file.duration_ms;
         self.show.timecode_fps = file.timecode_fps;
         self.show.audio_file_name = file.audio_file_name;
+        self.show.audio_file_path = file.audio_file_path;
         self.show.waveform_peaks = file.waveform_peaks;
         self.timeline_scope = file.scope;
         self.show.sort_cues();
@@ -217,16 +219,9 @@ impl EngineState {
         Ok(())
     }
 
-    fn fixture_category(&self, fixture_id: &str) -> FixtureCategory {
-        self.show
-            .find_patched(fixture_id)
-            .and_then(|p| self.show.find_fixture_def(&p.fixture_id))
-            .map_or(FixtureCategory::Other, |d| d.category)
-    }
-
     fn fixture_in_scope(&self, fixture_id: &str) -> bool {
         self.timeline_scope
-            .allows_category(self.fixture_category(fixture_id))
+            .allows_fixture(fixture_id, &self.show.groups)
     }
 
     fn clear_layer_outside_scope(&mut self) {
@@ -278,10 +273,12 @@ impl EngineState {
     pub fn set_timeline_audio(
         &mut self,
         audio_file_name: Option<String>,
+        audio_file_path: Option<String>,
         waveform_peaks: Vec<f32>,
     ) {
         // Clamp and cap embedded peaks so timeline JSON remains compact and fast to broadcast.
         self.show.audio_file_name = audio_file_name;
+        self.show.audio_file_path = audio_file_path;
         self.show.waveform_peaks = waveform_peaks
             .into_iter()
             .take(600)
@@ -512,7 +509,7 @@ impl EngineState {
         self.active_scene_id = None;
         self.active_chase_id = None;
         self.chase_interval_override_ms = None;
-        self.active_fx = None;
+        self.active_fx_layers = None;
         self.pending_cue = None;
         self.active_cue_id = None;
         self.recompute_frame();
@@ -595,7 +592,7 @@ impl EngineState {
             .clone();
         self.active_chase_id = None;
         self.chase_interval_override_ms = None;
-        self.active_fx = None;
+        self.active_fx_layers = None;
         self.fx_layer.clear();
         self.pending_cue = None;
 
@@ -708,13 +705,13 @@ impl EngineState {
             .find_scene(&first_scene_id)
             .ok_or_else(|| CoreError::SceneNotFound(first_scene_id.clone()))?
             .clone();
-        self.active_fx = None;
+        self.active_fx_layers = None;
         self.fx_layer.clear();
         self.active_chase_id = Some(chase.id);
         self.chase_step_index = 0;
         self.chase_last_step_ms = now_ms;
         self.chase_interval_override_ms = None;
-        self.apply_scene(&first_scene, now_ms, chase.fade_ms, false);
+        self.apply_scene(&first_scene, now_ms, chase.fade_ms, self.active_cue_id.is_some());
         self.active_scene_id = Some(first_scene_id);
         Ok(())
     }
@@ -762,7 +759,7 @@ impl EngineState {
         scene_id: String,
         fade_ms: u64,
         chase_id: Option<String>,
-        fx: Option<FxConfig>,
+        fx_layers: Vec<FxConfig>,
         now_ms: u64,
     ) -> Result<(), CoreError> {
         self.active_cue_id = Some(cue_id);
@@ -780,20 +777,20 @@ impl EngineState {
             self.active_scene_id = Some(scene.id);
         }
 
-        if let Some(fx_cfg) = fx {
+        if !fx_layers.is_empty() {
             self.fx_layer.clear();
-            evaluate_fx(
-                &fx_cfg,
+            evaluate_fx_layers(
+                &fx_layers,
                 0,
                 &self.show.patch,
                 &self.show.fixture_library,
                 &mut self.fx_layer,
             );
-            self.active_fx = Some((fx_cfg, now_ms));
+            self.active_fx_layers = Some((fx_layers, now_ms));
             self.clear_layer_outside_scope();
             self.recompute_frame();
         } else {
-            self.active_fx = None;
+            self.active_fx_layers = None;
             self.fx_layer.clear();
             self.recompute_frame();
         }
@@ -804,6 +801,7 @@ impl EngineState {
         if let Some(tc) = cue.timecode_ms {
             self.timeline_position_ms = tc;
         }
+        let layers = cue.resolved_fx_layers();
         if cue.delay_ms == 0 {
             self.pending_cue = None;
             self.activate_cue_content(
@@ -811,7 +809,7 @@ impl EngineState {
                 cue.scene_id.clone(),
                 cue.fade_ms,
                 cue.chase_id.clone(),
-                cue.fx.clone(),
+                layers,
                 now_ms,
             )
         } else {
@@ -820,7 +818,7 @@ impl EngineState {
                 scene_id: cue.scene_id.clone(),
                 fade_ms: cue.fade_ms,
                 chase_id: cue.chase_id.clone(),
-                fx: cue.fx.clone(),
+                fx_layers: layers,
                 fire_at_ms: now_ms.saturating_add(cue.delay_ms),
             });
             Ok(())
@@ -909,12 +907,13 @@ impl EngineState {
             .map(|(_, c)| c.clone());
 
         if let Some(cue) = latest {
+            let layers = cue.resolved_fx_layers();
             let _ = self.activate_cue_content(
                 cue.id,
                 cue.scene_id,
                 0,
                 cue.chase_id,
-                cue.fx,
+                layers,
                 now_ms,
             );
         } else {
@@ -1019,7 +1018,7 @@ impl EngineState {
                     pending.scene_id,
                     pending.fade_ms,
                     pending.chase_id,
-                    pending.fx,
+                    pending.fx_layers,
                     now_ms,
                 );
                 dirty = true;
@@ -1049,12 +1048,12 @@ impl EngineState {
             }
         }
 
-        // 4. Parametric FX evaluation
-        if let Some((fx_cfg, start_ms)) = self.active_fx.as_ref() {
+        // 4. Multi-layer parametric FX evaluation
+        if let Some((fx_layers, start_ms)) = self.active_fx_layers.as_ref() {
             let elapsed = now_ms.saturating_sub(*start_ms);
             self.fx_layer.clear();
-            evaluate_fx(
-                fx_cfg,
+            evaluate_fx_layers(
+                fx_layers,
                 elapsed,
                 &self.show.patch,
                 &self.show.fixture_library,
@@ -1148,14 +1147,21 @@ impl EngineState {
             chase_step_index: self.chase_step_index,
             chase_interval_ms,
             active_cue_id: self.active_cue_id.clone(),
-            active_fx: self.active_fx.as_ref().map(|(cfg, _)| cfg.clone()),
+            active_fx: self
+                .active_fx_layers
+                .as_ref()
+                .and_then(|(layers, _)| layers.first().cloned()),
+            active_fx_layers: self
+                .active_fx_layers
+                .as_ref()
+                .map_or_else(Vec::new, |(layers, _)| layers.clone()),
             timeline_playing: self.timeline_playing,
             timeline_position_ms: self.timeline_position_ms,
             timeline_duration_ms: self.show.timeline_duration_ms,
             timecode_fps: self.show.timecode_fps,
             timecode_formatted: format_timecode(self.timeline_position_ms, self.show.timecode_fps),
             time_source: self.time_source,
-            timeline_scope: self.timeline_scope,
+            timeline_scope: self.timeline_scope.clone(),
             group_levels: self.group_levels.clone(),
             output_channels: self.current_frame.as_bytes().to_vec(),
             manual_targets,
@@ -1246,16 +1252,99 @@ mod tests {
         engine.recall_scene("all-off", clock.now_ms(), None).unwrap();
         assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 0);
 
-        // Restrict timeline scope to par-only; wash stays manual even during cue-2 (dimmer_pulse on wash).
+        // Restrict timeline scope to par group only; wash stays manual even during cue-2.
         engine.set_timeline_scope(TimelineScope {
-            wash: false,
-            par: true,
-            moving_head: false,
-            other: false,
+            mode: crate::timeline::ScopeMode::Include,
+            group_ids: vec!["all-par".to_string()],
+            fixture_ids: Vec::new(),
         });
         engine.set_group_level("all-wash", 180).unwrap();
         engine.timeline_seek(2_000, clock.now_ms());
         assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 180);
+    }
+
+    #[test]
+    fn multilayer_cue_combines_static_pars_and_beam_sweep() {
+        use crate::timeline::{FxConfig, FxKind};
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        engine
+            .upsert_cue(Cue {
+                id: "multi-1".to_string(),
+                number: 99.0,
+                name: "雙層測試".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(1_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: vec![
+                    FxConfig {
+                        kind: FxKind::StaticColor,
+                        target_fixture_ids: vec!["par-1".to_string()],
+                        speed_ms: 1_000,
+                        phase_spread: 0.0,
+                        color_a: [255, 110, 0, 20],
+                        color_b: [0, 0, 0, 0],
+                        intensity: 200,
+                        strobe_hz: 4.0,
+                    },
+                    FxConfig {
+                        kind: FxKind::PanTiltSweep,
+                        target_fixture_ids: vec!["beam-1".to_string()],
+                        speed_ms: 2_000,
+                        phase_spread: 0.0,
+                        color_a: [255, 255, 255, 255],
+                        color_b: [0, 0, 0, 0],
+                        intensity: 255,
+                        strobe_hz: 4.0,
+                    },
+                ],
+                notes: None,
+            })
+            .unwrap();
+        engine.jump_cue("multi-1", clock.now_ms()).unwrap();
+        // Par-1 dimmer=200 (addr 17), red=255 (addr 18); Beam-1 dimmer=255 (addr 86), shutter=105 (addr 87).
+        assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 200);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(86).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(87).unwrap()), 105);
+        assert_eq!(engine.snapshot().active_fx_layers.len(), 2);
+    }
+
+    #[test]
+    fn legacy_timeline_scope_and_fx_deserialize_gracefully() {
+        let json = r#"{
+          "schemaVersion": 1,
+          "kind": "dmx-timeline",
+          "name": "legacy",
+          "durationMs": 10000,
+          "timecodeFps": "fps30",
+          "scope": { "wash": false, "par": true, "movingHead": true, "other": false },
+          "cues": [{
+            "id": "c1",
+            "number": 1,
+            "name": "old",
+            "sceneId": "all-off",
+            "timecodeMs": 0,
+            "fadeMs": 0,
+            "delayMs": 0,
+            "fx": {
+              "kind": "color_cycle",
+              "targetFixtureIds": [],
+              "speedMs": 2000,
+              "phaseSpread": 0.5,
+              "colorA": [255, 0, 0, 0],
+              "colorB": [0, 0, 255, 0],
+              "intensity": 255,
+              "strobeHz": 5.0
+            }
+          }]
+        }"#;
+        let tl = TimelineFile::from_json(json).expect("legacy timeline must deserialize");
+        assert_eq!(tl.scope.mode, crate::timeline::ScopeMode::All);
+        assert_eq!(tl.cues[0].resolved_fx_layers().len(), 1);
     }
 
     #[test]

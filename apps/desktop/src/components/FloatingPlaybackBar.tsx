@@ -1,19 +1,15 @@
 import { Pause, Play, Square } from 'lucide-react';
-import { formatTimeMs, type ConsoleSnapshot, type EngineCommand, type TimelineScope } from '../types';
+import {
+  formatTimeMs,
+  summarizeTimelineScope,
+  type ConsoleSnapshot,
+  type EngineCommand,
+} from '../types';
 
 interface FloatingPlaybackBarProps {
   snapshot: ConsoleSnapshot;
   onCommand: (cmd: EngineCommand) => void;
   onScrub: (positionMs: number) => void;
-}
-
-function summarizeScope(scope: TimelineScope): string {
-  const parts: string[] = [];
-  if (scope.wash) parts.push('面光');
-  if (scope.par) parts.push('彩燈');
-  if (scope.movingHead) parts.push('Beam');
-  if (scope.other) parts.push('其他');
-  return parts.length === 0 ? '無控管軌道' : parts.join('＋');
 }
 
 /**
@@ -58,7 +54,7 @@ export function FloatingPlaybackBar({ snapshot, onCommand, onScrub }: FloatingPl
 
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="text-[11px] text-[#85858b] hidden md:inline mr-1">
-            控管：{summarizeScope(engine.timelineScope)}
+            控管：{summarizeTimelineScope(engine.timelineScope, engine.show.groups, engine.show.patch)}
           </span>
           <button
             type="button"

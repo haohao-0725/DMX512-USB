@@ -65,6 +65,7 @@ impl PatchFile {
             timecode_fps: TimecodeFps::Fps30,
             stage: None,
             audio_file_name: None,
+            audio_file_path: None,
             waveform_peaks: Vec::new(),
         };
         temp.validate()
@@ -89,7 +90,9 @@ pub struct TimelineFile {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_file_name: Option<String>,
-    /// Normalized peak amplitudes (`0.0..=1.0`) embedded directly in the timeline file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_file_path: Option<String>,
+    /// Normalized RMS amplitudes (`0.0..=1.0`) embedded directly in the timeline file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waveform_peaks: Vec<f32>,
     pub duration_ms: u64,
@@ -106,6 +109,7 @@ impl TimelineFile {
             kind: TIMELINE_FILE_KIND.to_string(),
             name: name.unwrap_or_else(|| show.name.clone()),
             audio_file_name: audio_file_name.or_else(|| show.audio_file_name.clone()),
+            audio_file_path: show.audio_file_path.clone(),
             waveform_peaks: show.waveform_peaks.clone(),
             duration_ms: show.timeline_duration_ms,
             timecode_fps: show.timecode_fps,
@@ -182,7 +186,7 @@ mod tests {
                     cid
                 );
             }
-            if let Some(fx) = &cue.fx {
+            for fx in cue.resolved_fx_layers() {
                 for fid in &fx.target_fixture_ids {
                     assert!(
                         show.find_patched(fid).is_some(),

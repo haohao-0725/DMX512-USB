@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- 實作 [SPEC-0007](docs/specs/SPEC-0007-dynamic-scope-multilayer-cue-and-audio-path.md)：
+  - 動態覆蓋目標（`TimelineScope`）：取代寫死燈種，改為 `全部燈具` / `僅控管所選` / `排除所選`，可直接勾選目前 Patch 中的任何自訂群組與個別燈具，並同步套用至現場鎖定與浮動控制列摘要
+  - 多層 FX Cue（`fxLayers`）與 `static_color` 固定單色層：單一 Cue 可同時疊加多組獨立效果（例如奇偶反相、內外分區、左右面光錯拍與雙 Beam 反向掃動），並新增「編輯 Cue」功能
+  - 燈表 `audioFilePath` 自動連結：桌面端以原生對話框選取音檔後寫入 `*.dmxtimeline.json`，重開燈表時若原路徑存在即自動載入，找不到則保留 420 點波形並顯示「重新連結音檔」按鈕
+- 將範例燈表 `pay-money-to-my-pain-home.dmxtimeline.json` 升級為 19 個多層 FX Cue 的動態演出版本
+- 記錄 macOS Apple Silicon 實測自動連線 CYL-6602 通過（免驅動約 `35 fps`，見 [docs/macos-setup.md](docs/macos-setup.md)）
+
 ## [0.5.1] - 2026-12-23
 
 ### Fixed

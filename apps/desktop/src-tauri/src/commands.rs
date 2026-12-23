@@ -100,6 +100,8 @@ pub enum EngineCommand {
     },
     SetTimelineAudio {
         audio_file_name: Option<String>,
+        #[serde(default)]
+        audio_file_path: Option<String>,
         waveform_peaks: Vec<f32>,
     },
     SetTimelineScope {

@@ -122,14 +122,53 @@ export interface Chase {
 export type TimecodeFps = 'fps24' | 'fps25' | 'fps2997Df' | 'fps30';
 export type TimeSource = 'internal' | 'audio' | 'ltc' | 'mtc';
 
+export type ScopeMode = 'all' | 'include' | 'exclude';
+
 export interface TimelineScope {
-  wash: boolean;
-  par: boolean;
-  movingHead: boolean;
-  other: boolean;
+  mode: ScopeMode;
+  groupIds: string[];
+  fixtureIds: string[];
+}
+
+export function isFixtureInTimelineScope(
+  scope: TimelineScope,
+  fixtureId: string,
+  groups: FixtureGroup[],
+): boolean {
+  if (scope.mode === 'all') return true;
+  const matched =
+    scope.fixtureIds.includes(fixtureId) ||
+    groups.some(
+      (g) => scope.groupIds.includes(g.id) && g.fixtureIds.includes(fixtureId),
+    );
+  return scope.mode === 'include' ? matched : !matched;
+}
+
+export function summarizeTimelineScope(
+  scope: TimelineScope,
+  groups: FixtureGroup[],
+  patch: PatchedFixture[],
+): string {
+  if (scope.mode === 'all') return '全部燈具';
+  const names: string[] = [];
+  for (const gid of scope.groupIds) {
+    const g = groups.find((x) => x.id === gid);
+    if (g) names.push(g.name);
+  }
+  for (const fid of scope.fixtureIds) {
+    const p = patch.find((x) => x.id === fid);
+    if (p) names.push(p.name);
+  }
+  if (names.length === 0) {
+    return scope.mode === 'include' ? '無控管燈具' : '全部燈具';
+  }
+  const prefix = scope.mode === 'include' ? '僅' : '排除';
+  const body = names.length <= 3 ? names.join('、') : `${names.slice(0, 2).join('、')} 等 ${names.length} 項`;
+  return `${prefix}：${body}`;
 }
 
 export type FxKind =
+  | 'static_color'
   | 'color_cycle'
   | 'color_alt'
   | 'dimmer_pulse'
@@ -157,7 +196,15 @@ export interface Cue {
   delayMs: number;
   chaseId?: string;
   fx?: FxConfig;
+  fxLayers?: FxConfig[];
   notes?: string;
+}
+
+export function resolveCueFxLayers(cue: Cue): FxConfig[] {
+  const layers: FxConfig[] = [];
+  if (cue.fx) layers.push(cue.fx);
+  if (cue.fxLayers) layers.push(...cue.fxLayers);
+  return layers;
 }
 
 export type SupportKind = 'tripod' | 'truss' | 'floor';
@@ -208,6 +255,7 @@ export interface ShowFile {
   timecodeFps: TimecodeFps;
   stage?: StageLayout;
   audioFileName?: string;
+  audioFilePath?: string;
   waveformPeaks?: number[];
 }
 
@@ -254,6 +302,7 @@ export interface EngineSnapshot {
   chaseIntervalMs?: number;
   activeCueId?: string;
   activeFx?: FxConfig;
+  activeFxLayers?: FxConfig[];
   timelinePlaying: boolean;
   timelinePositionMs: number;
   timelineDurationMs: number;
@@ -318,7 +367,12 @@ export type EngineCommand =
   | { type: 'setTimecodeFps'; fps: TimecodeFps }
   | { type: 'setTimelineDuration'; duration_ms: number }
   | { type: 'setTimeSource'; source: TimeSource }
-  | { type: 'setTimelineAudio'; audio_file_name?: string | null; waveform_peaks: number[] }
+  | {
+      type: 'setTimelineAudio';
+      audio_file_name?: string | null;
+      audio_file_path?: string | null;
+      waveform_peaks: number[];
+    }
   | { type: 'setTimelineScope'; scope: TimelineScope }
   | { type: 'applyStagePreset'; preset: string }
   | { type: 'upsertStageSupport'; support: StageSupport }
@@ -367,6 +421,7 @@ export const CHANNEL_ROLE_LABELS: Record<ChannelRole, string> = {
 };
 
 export const FX_KIND_LABELS: Record<FxKind, string> = {
+  static_color: '固定單色／定光',
   color_cycle: '彩虹顏色循環',
   color_alt: '雙色交替切換',
   dimmer_pulse: '亮度呼吸波形',

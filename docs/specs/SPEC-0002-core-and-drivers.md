@@ -1,7 +1,7 @@
 ---
 id: SPEC-0002
 title: Core 引擎、DMX Driver 介面與 CLI
-status: ready
+status: done
 phase: 1
 created: 2026-12-23
 updated: 2026-12-23
@@ -49,6 +49,6 @@ related: [ADR-0003, SPEC-0001]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Given `core` 測試套件，When 執行 `cargo test --workspace`，Then 全部通過且不需連接 CYL-6602
-- [ ] **AC-2**：Given HTP 來源 ch1 分別為 `100` 與 `200` 且 `grand_master = 128`，When 合併輸出，Then ch1 約為 `100`；開啟 `blackout` 時 ch1 為 `0`
-- [ ] **AC-3**：Given 接上 CYL-6602，When 執行 `apps/cli` 的 `devices` / `set` / `bench`，Then 正確辨識 `2008:1066`、`Sun-light`、`USBDMX512` 並通過握手與 512 B 傳送
+- [x] **AC-1**：Given `core` 測試套件，When 執行 `cargo test --workspace`，Then 全部通過且不需連接 CYL-6602（`dmx-core` 18 passed，`dmx-driver-cyl-6602` 3 passed，`dmx-driver-simulator` 2 passed）
+- [x] **AC-2**：Given HTP 來源 ch1 分別為 `100` 與 `200` 且 `grand_master = 128`，When 合併輸出，Then ch1 約為 `100`；開啟 `blackout` 時 ch1 為 `0`（`htp_grand_master_and_blackout_match_spec_ac2` 通過）
+- [x] **AC-3**：Given 接上 CYL-6602，When 執行 `apps/cli` 的 `devices` / `set` / `bench`，Then 正確辨識 `2008:1066`、`Sun-light`、`USBDMX512` 並通過握手與 512 B 傳送（實測 `avg=18.81 ms / 53.16 fps`）

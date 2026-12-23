@@ -28,38 +28,39 @@ flowchart LR
 - [x] 用邏輯分析儀量測 break / MAB / 幀率（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`）
 - [x] 決定技術棧：[ADR-0003](adr/0003-tech-stack.md) 與 [ADR-0004](adr/0004-remote-control-strategy.md) 進入 `accepted`
 
-## Phase 1：Core + Driver + CLI ← 目前
+## Phase 1：Core + Driver + CLI ✅
 
-目標：建立純邏輯 `core/`、可替換輸出後端與命令列測試工具。詳見 [SPEC-0002](specs/SPEC-0002-core-and-drivers.md)。
+目標：建立純邏輯 `core/`、可替換輸出後端與命令列測試工具。詳見 [SPEC-0002](specs/SPEC-0002-core-and-drivers.md)（`done`）。
 
-- [ ] 定義 `DmxOutput` / `DmxOutputProvider` trait
-- [ ] `core`：Universe buffer、1–512 `address` ↔ 0–511 `index`、HTP/LTP 合併、grand master、blackout、假時鐘
-- [ ] `drivers/simulator`（無硬體開發與測試）
-- [ ] `drivers/cyl-6602`：開啟、`0x11` 握手、`rand^0x02` 整幀/區段寫入、斷線自動重連、關閉前 blackout
-- [ ] `apps/cli`：`devices`、`set`、`range`、`blackout`、`chase`、`bench`
-- [ ] 固定頻率輸出迴圈（預設 40 fps，不阻塞 UI）
+- [x] 定義 `DmxOutput` / `DmxOutputProvider` trait
+- [x] `core`：Universe buffer、1–512 `address` ↔ 0–511 `index`、HTP/LTP 合併、grand master、blackout、假時鐘
+- [x] `drivers/simulator`（無硬體開發與測試）
+- [x] `drivers/cyl-6602`：開啟、`0x11` 握手、`rand^0x02` 整幀/區段寫入、`rand^0x01` 單通道寫入、斷線自動重連、關閉前 blackout（實測 `53.16 fps`）
+- [x] `apps/cli`：`devices`、`set`、`range`、`blackout`、`chase`、`bench`
+- [x] 固定頻率輸出迴圈（預設 40 fps，不阻塞 UI）
 
-## Phase 2：燈庫、Patch 與 Show 存檔
+## Phase 2：燈庫、Patch 與 Show 存檔 ✅
 
-目標：定義社團常用燈具、支援自訂燈庫與 Show 檔另存 / 讀檔。詳見 [SPEC-0003](specs/SPEC-0003-fixtures-patch-and-show.md)。
+目標：定義社團常用燈具、支援自訂燈庫與 Show 檔另存 / 讀檔。詳見 [SPEC-0003](specs/SPEC-0003-fixtures-patch-and-show.md)（`done`）。
 
-- [ ] `fixtures/schema/fixture.schema.json` 與三款預設燈具：面光 2ch、RGBW 彩燈 8ch（分區固定色燈珠）、230W 7R Beam 16ch
-- [ ] 燈庫 CRUD 與驗證（自訂新增 / 編輯 / 匯出 JSON）
-- [ ] Patch：燈具 → universe 起始位址、重疊衝突檢查
-- [ ] Show 模型：patch、群組（groups）、場景/預設（scenes / palettes）、彩燈換色輪替（chases）
-- [ ] Show JSON 另存新檔 / 讀檔與 `schemaVersion`
+- [x] `fixtures/schema/fixture.schema.json` 與三款預設燈具：面光 2ch、RGBW 彩燈 8ch（分區固定色燈珠）、230W 7R Beam 16ch
+- [x] 燈庫 CRUD 與驗證（自訂新增 / 編輯 / 匯出 JSON）
+- [x] Patch：燈具 → universe 起始位址、重疊衝突檢查
+- [x] Show 模型：patch、群組（groups）、場景/預設（scenes / palettes）、彩燈換色輪替（chases）
+- [x] Show JSON 另存新檔 / 讀檔與 `schemaVersion`
 
-## Phase 3：桌面即時控台 + 平板 LAN 多點觸控遙控
+## Phase 3：桌面即時控台 + 平板 LAN 多點觸控遙控 ← 實作完成，待實機體驗
 
 目標：打造符合 [ui-direction.md](design/ui-direction.md)（unslop）的桌面主程式與區網觸控網頁，可打包為 Windows exe 並支援未來 macOS。詳見 [SPEC-0004](specs/SPEC-0004-desktop-and-lan-remote.md)。
 
-- [ ] Tauri 2 + React/TypeScript/Tailwind 桌面殼與內建 `axum` LAN HTTP/WebSocket server
-- [ ] Blackout 與 Grand Master 永遠可見、一步觸及
-- [ ] 多點觸控滑桿元件（`pointerId` + `touch-action: none`），支援多指同時拖曳
-- [ ] 群組 / 燈具控制、彩燈換色場景（Scene / Chase 輪替按鈕）、Channel 檢視與覆蓋
-- [ ] 燈庫管理介面（新增 / 編輯自訂燈庫）、Patch 設定介面、Show 另存新檔 / 讀檔
-- [ ] 平板 LAN 遙控介面（顯示區網網址與連線狀態；斷線後引擎持續輸出，重連自動同步）
-- [ ] unslop 自我審查 checklist 與 Windows 打包驗證
+- [x] Tauri 2 + React/TypeScript/Tailwind 桌面殼與內建 `axum` LAN HTTP/WebSocket server
+- [x] Blackout 與 Grand Master 永遠可見、一步觸及
+- [x] 多點觸控滑桿元件（`pointerId` + `touch-action: none`），支援多指同時拖曳
+- [x] 群組 / 燈具控制、彩燈換色場景（Scene / Chase 輪替按鈕）、Channel 檢視與覆蓋
+- [x] 燈庫管理介面（新增 / 編輯自訂燈庫）、Patch 設定介面、Show 另存新檔 / 讀檔
+- [x] 平板 LAN 遙控介面（顯示區網網址與連線狀態；斷線後引擎持續輸出，重連自動同步）
+- [x] unslop 靜態審查與 Windows 打包驗證（`target/release/dmx-desktop.exe`，11.97 MiB）
+- [ ] 使用者實機視覺檢視與平板多點觸控實測
 
 ## Phase 4：簡易 3D 舞台預覽 + Timeline / Timecode
 

@@ -20,3 +20,6 @@
 - 新增 [SPEC-0002](docs/specs/SPEC-0002-core-and-drivers.md)、[SPEC-0003](docs/specs/SPEC-0003-fixtures-patch-and-show.md)、[SPEC-0004](docs/specs/SPEC-0004-desktop-and-lan-remote.md)
 - 新增 `fixtures/` JSON schema 與社團預設三款燈具（面光 2ch、RGBW 彩燈 8ch、Beam 230W 7R 16ch）
 - 查明 CYL-6602 原裝接法對子板 `3-1-2` 排座極性反相並確認紅燈為下 cmd 時閃一下；對調兩條排線左 / 右端子後複驗通過：`OUT2`（`99.994%`）與 `OUT1`（`99.995%`）皆已符合標準 DMX512（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`、`0` errors、`0` glitches），[SPEC-0001](docs/specs/SPEC-0001-device-identification.md) 標記為 `done`
+- 完成 Phase 1（`dmx-core`、`dmx-driver-api`、`dmx-driver-simulator`、`dmx-driver-cyl-6602`、`dmx-cli`）：純 Rust `nusb` 實機通過 `Sun-light / USBDMX512` 辨識、`0x11` 握手與 512 B 連續傳輸（`avg=18.81 ms / 53.16 fps`），[SPEC-0002](docs/specs/SPEC-0002-core-and-drivers.md) 標記為 `done`
+- 完成 Phase 2（燈庫模型、Patch 重疊與越界驗證、Groups / Scenes / Chases、`ShowFile` JSON 讀寫與社團預設場次 `112 ch`），[SPEC-0003](docs/specs/SPEC-0003-fixtures-patch-and-show.md) 標記為 `done`
+- 完成 Phase 3 實作（Tauri 2 桌面即時控台、內嵌 `axum` LAN HTTP / WebSocket server、`/remote` 多點觸控平板視圖、unslop 暗色 graphite 介面與膠帶標籤），並成功打包獨立執行檔 `target/release/dmx-desktop.exe`（`11.97 MiB`）

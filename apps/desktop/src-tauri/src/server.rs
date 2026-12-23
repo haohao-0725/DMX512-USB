@@ -1,0 +1,264 @@
+use crate::commands::{EngineCommand, ServerMessage};
+use crate::engine_host::EngineHost;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tracing::{debug, info};
+
+pub type AssetResolver =
+    Arc<dyn Fn(&str) -> Option<(Vec<u8>, &'static str)> + Send + Sync + 'static>;
+
+#[derive(Clone)]
+pub struct ServerState {
+    pub host: Arc<EngineHost>,
+    pub assets: AssetResolver,
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    client: Option<String>,
+}
+
+pub fn discover_lan_urls(port: u16) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Ok(interfaces) = local_ip_address::list_afinet_netifas() {
+        for (_name, ip) in interfaces {
+            if let std::net::IpAddr::V4(v4) = ip {
+                if !v4.is_loopback() && !v4.is_link_local() {
+                    let url = format!("http://{v4}:{port}/remote");
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                }
+            }
+        }
+    }
+    if urls.is_empty() {
+        urls.push(format!("http://127.0.0.1:{port}/remote"));
+    }
+    urls
+}
+
+pub fn mime_from_path(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if lower.ends_with(".js") || lower.ends_with(".mjs") {
+        "application/javascript; charset=utf-8"
+    } else if lower.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".ico") {
+        "image/x-icon"
+    } else if lower.ends_with(".json") {
+        "application/json; charset=utf-8"
+    } else if lower.ends_with(".woff2") {
+        "font/woff2"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+pub fn build_router(state: ServerState) -> Router {
+    Router::new()
+        .route("/api/state", get(get_state))
+        .route("/api/command", post(post_command))
+        .route("/api/show/export", get(export_show))
+        .route("/api/show/import", post(import_show))
+        .route("/ws", get(ws_handler))
+        .fallback(static_handler)
+        .with_state(state)
+}
+
+async fn get_state(State(state): State<ServerState>) -> impl IntoResponse {
+    Json(state.host.snapshot(None))
+}
+
+async fn post_command(
+    State(state): State<ServerState>,
+    Json(cmd): Json<EngineCommand>,
+) -> Response {
+    match state.host.execute(cmd) {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(message) => {
+            let body = HashMap::from([("error", message)]);
+            (StatusCode::BAD_REQUEST, Json(body)).into_response()
+        }
+    }
+}
+
+async fn export_show(State(state): State<ServerState>) -> Response {
+    match state.host.export_show_json() {
+        Ok(json) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"dmx-show.json\"",
+                ),
+            ],
+            json,
+        )
+            .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err).into_response(),
+    }
+}
+
+async fn import_show(State(state): State<ServerState>, body: String) -> Response {
+    match state.host.import_show_json(&body) {
+        Ok(snap) => (StatusCode::OK, Json(snap)).into_response(),
+        Err(message) => {
+            let err = HashMap::from([("error", message)]);
+            (StatusCode::BAD_REQUEST, Json(err)).into_response()
+        }
+    }
+}
+
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    Query(query): Query<WsQuery>,
+    State(state): State<ServerState>,
+) -> impl IntoResponse {
+    let is_remote = query.client.as_deref() != Some("desktop");
+    ws.on_upgrade(move |socket| handle_socket(socket, state, is_remote))
+}
+
+async fn handle_socket(socket: WebSocket, state: ServerState, is_remote: bool) {
+    if is_remote {
+        let count = state.host.increment_remote_clients();
+        info!(remote_clients = count, "tablet remote connected");
+    }
+
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = state.host.subscribe();
+
+    // Immediately push full engine snapshot so reconnects resync atomically.
+    let initial = ServerMessage::State {
+        snapshot: state.host.snapshot(None),
+    };
+    if let Ok(json) = serde_json::to_string(&initial) {
+        if sender.send(Message::Text(json.into())).await.is_err() {
+            if is_remote {
+                state.host.decrement_remote_clients();
+            }
+            return;
+        }
+    }
+
+    let send_task = tokio::spawn(async move {
+        while let Ok(msg) = rx.recv().await {
+            if sender.send(Message::Text(msg.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = receiver.next().await {
+        if let Message::Text(text) = msg {
+            match serde_json::from_str::<EngineCommand>(text.as_str()) {
+                Ok(cmd) => {
+                    if let Err(err) = state.host.execute(cmd) {
+                        debug!(error = %err, "command rejected");
+                        // Broadcast errors only as command snapshot error or send directly via REST.
+                        let _ = state.host.snapshot(Some(err));
+                    }
+                }
+                Err(err) => {
+                    debug!(error = %err, "invalid WS command JSON");
+                }
+            }
+        } else if matches!(msg, Message::Close(_)) {
+            break;
+        }
+    }
+
+    send_task.abort();
+    if is_remote {
+        let count = state.host.decrement_remote_clients();
+        info!(remote_clients = count, "tablet remote disconnected; DMX output continues");
+    }
+}
+
+async fn static_handler(State(state): State<ServerState>, uri: Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let target = if raw_path.is_empty() || raw_path == "remote" || !raw_path.contains('.') {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    if let Some((bytes, mime)) = (state.assets)(target) {
+        return (StatusCode::OK, [(header::CONTENT_TYPE, mime)], bytes).into_response();
+    }
+
+    (StatusCode::NOT_FOUND, "Not found").into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_detection_covers_spa_assets() {
+        assert_eq!(mime_from_path("index.html"), "text/html; charset=utf-8");
+        assert_eq!(
+            mime_from_path("assets/index.js"),
+            "application/javascript; charset=utf-8"
+        );
+        assert_eq!(mime_from_path("assets/app.css"), "text/css; charset=utf-8");
+        assert_eq!(mime_from_path("favicon.ico"), "image/x-icon");
+    }
+
+    #[test]
+    fn engine_host_executes_commands_and_preserves_state_across_snapshots() {
+        let host =
+            EngineHost::start_simulator_only(17412, vec!["http://127.0.0.1:17412/remote".to_string()]);
+        host.execute(EngineCommand::RecallScene {
+            scene_id: "par-red".to_string(),
+            fade_ms: Some(0),
+        })
+        .unwrap();
+        let snap1 = host.snapshot(None);
+        assert_eq!(snap1.engine.output_channels[16], 255); // par-1 dimmer addr 17
+        assert_eq!(snap1.engine.output_channels[17], 255); // par-1 red addr 18
+
+        // Remote client disconnect does not alter engine output; next snapshot resyncs.
+        host.increment_remote_clients();
+        assert_eq!(host.snapshot(None).remote_client_count, 1);
+        host.decrement_remote_clients();
+        let snap2 = host.snapshot(None);
+        assert_eq!(snap2.remote_client_count, 0);
+        assert_eq!(snap2.engine.output_channels[17], 255);
+
+        // Patch overlap rejection returns explicit error.
+        let err = host
+            .execute(EngineCommand::AddPatch {
+                item: dmx_core::PatchedFixture {
+                    id: "bad-overlap".to_string(),
+                    name: "Overlap".to_string(),
+                    fixture_id: "generic-wash-2ch".to_string(),
+                    mode_name: "2CH".to_string(),
+                    universe: dmx_core::UniverseId::FIRST,
+                    address: dmx_core::DmxAddress::new(16).unwrap(),
+                    channel_count: 2,
+                },
+            })
+            .unwrap_err();
+        assert!(err.contains("overlaps"));
+
+        host.shutdown();
+    }
+}

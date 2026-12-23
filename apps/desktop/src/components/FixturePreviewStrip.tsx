@@ -1,0 +1,216 @@
+import type { FixtureDefinition, PatchedFixture } from '../types';
+
+interface FixturePreviewStripProps {
+  patch: PatchedFixture[];
+  library: FixtureDefinition[];
+  channels: number[];
+  selectedFixtureId: string | null;
+  onSelectFixture: (id: string) => void;
+}
+
+const COLOR_WHEEL_HEX: { max: number; hex: string }[] = [
+  { max: 9, hex: '#f5f5f0' },
+  { max: 19, hex: '#e04848' },
+  { max: 29, hex: '#3b7ddd' },
+  { max: 39, hex: '#38a860' },
+  { max: 49, hex: '#e6c645' },
+  { max: 59, hex: '#e08030' },
+];
+
+function slotAt(channels: number[], address: number, offset: number): number {
+  const index = address - 1 + (offset - 1);
+  return channels[index] ?? 0;
+}
+
+/**
+ * The console's main visual moment: each patched fixture reflects its live DMX output value.
+ */
+export function FixturePreviewStrip({
+  patch,
+  library,
+  channels,
+  selectedFixtureId,
+  onSelectFixture,
+}: FixturePreviewStripProps) {
+  const defMap = new Map(library.map((d) => [d.id, d]));
+
+  const washes = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'wash');
+  const pars = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'par');
+  const others = patch.filter((p) => {
+    const cat = defMap.get(p.fixtureId)?.category;
+    return cat !== 'wash' && cat !== 'par';
+  });
+
+  const renderWash = (p: PatchedFixture) => {
+    const dim = slotAt(channels, p.address, 1);
+    const strobe = slotAt(channels, p.address, 2);
+    const alpha = dim / 255;
+    const selected = selectedFixtureId === p.id;
+    return (
+      <button
+        key={p.id}
+        type="button"
+        onClick={() => onSelectFixture(p.id)}
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[68px] ${
+          selected
+            ? 'bg-[#232325] border-[#d9922e]'
+            : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
+        }`}
+      >
+        <div
+          className="h-7 w-full rounded border border-[rgba(237,237,237,0.1)] flex items-center justify-center"
+          style={{
+            backgroundColor: `rgba(238, 210, 152, ${Math.max(0.05, alpha)})`,
+          }}
+        >
+          {strobe >= 8 ? (
+            <span className="font-mono-num text-[11px] text-[#141415] bg-[rgba(232,230,224,0.85)] px-1 rounded">
+              S
+            </span>
+          ) : null}
+        </div>
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
+          {p.name}
+        </div>
+        <span className="font-mono-num text-[11px] text-[#85858b]">
+          {p.address}
+        </span>
+      </button>
+    );
+  };
+
+  const renderPar = (p: PatchedFixture) => {
+    const dim = slotAt(channels, p.address, 1) / 255;
+    const r = slotAt(channels, p.address, 2);
+    const g = slotAt(channels, p.address, 3);
+    const b = slotAt(channels, p.address, 4);
+    const w = slotAt(channels, p.address, 5);
+    const selected = selectedFixtureId === p.id;
+    const discrete = defMap.get(p.fixtureId)?.emitterType === 'discrete-rgbw';
+
+    return (
+      <button
+        key={p.id}
+        type="button"
+        onClick={() => onSelectFixture(p.id)}
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[78px] ${
+          selected
+            ? 'bg-[#232325] border-[#d9922e]'
+            : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
+        }`}
+      >
+        {discrete ? (
+          <div className="h-7 w-full rounded bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] flex items-center justify-around px-1">
+            <span
+              className="h-3 w-3 rounded-full border border-[rgba(255,255,255,0.12)]"
+              style={{ backgroundColor: `rgba(224, 72, 72, ${Math.max(0.08, (r / 255) * dim)})` }}
+            />
+            <span
+              className="h-3 w-3 rounded-full border border-[rgba(255,255,255,0.12)]"
+              style={{ backgroundColor: `rgba(56, 168, 96, ${Math.max(0.08, (g / 255) * dim)})` }}
+            />
+            <span
+              className="h-3 w-3 rounded-full border border-[rgba(255,255,255,0.12)]"
+              style={{ backgroundColor: `rgba(59, 125, 221, ${Math.max(0.08, (b / 255) * dim)})` }}
+            />
+            <span
+              className="h-3 w-3 rounded-full border border-[rgba(255,255,255,0.12)]"
+              style={{ backgroundColor: `rgba(245, 245, 238, ${Math.max(0.08, (w / 255) * dim)})` }}
+            />
+          </div>
+        ) : (
+          <div
+            className="h-7 w-full rounded border border-[rgba(237,237,237,0.1)]"
+            style={{
+              backgroundColor: `rgba(${Math.min(255, r + w)}, ${Math.min(255, g + w)}, ${Math.min(255, b + w)}, ${Math.max(0.05, dim)})`,
+            }}
+          />
+        )}
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
+          {p.name}
+        </div>
+        <span className="font-mono-num text-[11px] text-[#85858b]">
+          {p.address}
+        </span>
+      </button>
+    );
+  };
+
+  const renderBeamOrOther = (p: PatchedFixture) => {
+    const def = defMap.get(p.fixtureId);
+    const isMoving = def?.category === 'moving-head';
+    const pan = isMoving ? slotAt(channels, p.address, 1) / 255 : 0.5;
+    const tilt = isMoving ? slotAt(channels, p.address, 3) / 255 : 0.5;
+    const dim = isMoving ? slotAt(channels, p.address, 6) / 255 : slotAt(channels, p.address, 1) / 255;
+    const colorRaw = isMoving ? slotAt(channels, p.address, 8) : 0;
+    const wheel = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? '#e8e6e0';
+    const selected = selectedFixtureId === p.id;
+
+    return (
+      <button
+        key={p.id}
+        type="button"
+        onClick={() => onSelectFixture(p.id)}
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[92px] ${
+          selected
+            ? 'bg-[#232325] border-[#d9922e]'
+            : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
+        }`}
+      >
+        <div className="relative h-7 w-full rounded bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] overflow-hidden">
+          <div className="absolute inset-x-0 top-1/2 h-px bg-[rgba(237,237,237,0.08)]" />
+          <div className="absolute inset-y-0 left-1/2 w-px bg-[rgba(237,237,237,0.08)]" />
+          <span
+            className="absolute h-3 w-3 -ml-1.5 -mt-1.5 rounded-full border border-[#141415]"
+            style={{
+              left: `${12 + pan * 76}%`,
+              top: `${20 + tilt * 60}%`,
+              backgroundColor: dim > 0.02 ? wheel : '#3f3f46',
+              opacity: Math.max(0.35, dim),
+            }}
+          />
+        </div>
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
+          {p.name}
+        </div>
+        <span className="font-mono-num text-[11px] text-[#85858b]">
+          {p.address}
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <section className="surface-card p-4" aria-label="燈具即時輸出預覽">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 className="text-sm font-semibold text-[#ededed]">燈具即時輸出</h2>
+        <span className="font-mono-num text-xs text-[#85858b]">
+          {patch.length} 顆燈具 · 點選燈具以調整細部軌道
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-4">
+        {washes.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs text-[#a1a1a6]">面光燈</span>
+            <div className="flex flex-wrap gap-2">{washes.map(renderWash)}</div>
+          </div>
+        ) : null}
+
+        {pars.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs text-[#a1a1a6]">RGBW 彩燈（分區固定色燈珠）</span>
+            <div className="flex flex-wrap gap-2">{pars.map(renderPar)}</div>
+          </div>
+        ) : null}
+
+        {others.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs text-[#a1a1a6]">搖頭燈 / 其他</span>
+            <div className="flex flex-wrap gap-2">{others.map(renderBeamOrOther)}</div>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,98 @@
+use dmx_core::{DmxAddress, EngineSnapshot, FixtureDefinition, PatchedFixture, ShowFile, UniverseId};
+use dmx_driver_api::{DeviceInfo, OutputStatus};
+use serde::{Deserialize, Serialize};
+
+/// Unified command envelope accepted from both desktop UI and LAN tablet browsers.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum EngineCommand {
+    SetBlackout {
+        enabled: bool,
+    },
+    SetGrandMaster {
+        value: u8,
+    },
+    SetRawChannel {
+        address: u16,
+        value: u8,
+    },
+    ClearRawOverride {
+        address: u16,
+    },
+    ClearProgrammer,
+    SetFixtureChannel {
+        fixture_id: String,
+        channel_offset: u16,
+        value: u8,
+    },
+    SetGroupLevel {
+        group_id: String,
+        value: u8,
+    },
+    RecallScene {
+        scene_id: String,
+        fade_ms: Option<u64>,
+    },
+    StartChase {
+        chase_id: String,
+    },
+    StopChase,
+    SetChaseInterval {
+        interval_ms: u64,
+    },
+    UpsertFixtureDef {
+        fixture: FixtureDefinition,
+    },
+    DeleteFixtureDef {
+        fixture_id: String,
+    },
+    AddPatch {
+        item: PatchedFixture,
+    },
+    RemovePatch {
+        id: String,
+    },
+    UpdatePatchAddress {
+        id: String,
+        universe: u16,
+        address: u16,
+    },
+    LoadShow {
+        show: ShowFile,
+    },
+    ResetDefaultShow,
+    RescanDevices,
+    SwitchDevice {
+        device_id: String,
+    },
+}
+
+/// Complete state payload pushed to desktop and remote-web clients.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleSnapshot {
+    pub engine: EngineSnapshot,
+    pub active_device: Option<DeviceInfo>,
+    pub available_devices: Vec<DeviceInfo>,
+    pub device_status: OutputStatus,
+    pub target_fps: f32,
+    pub server_port: u16,
+    pub lan_urls: Vec<String>,
+    pub remote_client_count: usize,
+    pub last_command_error: Option<String>,
+}
+
+/// Server-to-client WebSocket message.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ServerMessage {
+    State { snapshot: ConsoleSnapshot },
+}
+
+pub fn parse_address(raw: u16) -> Result<DmxAddress, String> {
+    DmxAddress::new(raw).map_err(|e| e.to_string())
+}
+
+pub fn parse_universe(raw: u16) -> Result<UniverseId, String> {
+    UniverseId::new(raw).map_err(|e| e.to_string())
+}

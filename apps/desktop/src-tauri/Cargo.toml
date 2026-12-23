@@ -1,0 +1,29 @@
+[package]
+name = "dmx-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Tauri 2 desktop live console and embedded LAN WebSocket remote server"
+
+[lib]
+name = "dmx_desktop_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+dmx-core.workspace = true
+dmx-driver-api.workspace = true
+dmx-driver-cyl-6602.workspace = true
+dmx-driver-simulator.workspace = true
+futures-util = "0.3"
+local-ip-address = "0.6"
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true

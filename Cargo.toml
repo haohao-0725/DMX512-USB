@@ -6,6 +6,7 @@ members = [
   "drivers/simulator",
   "drivers/cyl-6602",
   "apps/cli",
+  "apps/desktop/src-tauri",
 ]
 
 [workspace.package]

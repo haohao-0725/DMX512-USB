@@ -20,7 +20,9 @@ export interface AudioOutputSink {
 
 export interface SharedAudioState {
   audioName: string | null;
+  audioPath: string | null;
   audioUrl: string | null;
+  audioMissingPath: string | null;
   audioOutputEnabled: boolean;
   audioDevices: AudioOutputSink[];
   selectedSinkId: string;
@@ -29,7 +31,23 @@ export interface SharedAudioState {
   onSelectSink: (sinkId: string) => void;
   onRefreshDevices: (requestPermission: boolean) => void;
   onLoadAudioFile: (file: File) => void;
+  onPickAudioNative: () => void;
   onSeekAudio: (positionMs: number) => void;
+}
+
+function audioMimeFromName(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  return 'audio/mpeg';
+}
+
+function basenameFromPath(fullPath: string): string {
+  const parts = fullPath.split(/[\\/]/);
+  return parts[parts.length - 1] || fullPath;
 }
 
 function detectInitialRemoteMode(): boolean {
@@ -60,7 +78,10 @@ export default function App() {
   // Persistent audio player state lifted to App so switching tabs NEVER kills or loses loaded music.
   const audioRef = useRef<HTMLAudioElement>(null);
   const [audioName, setAudioName] = useState<string | null>(null);
+  const [audioPath, setAudioPath] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioMissingPath, setAudioMissingPath] = useState<string | null>(null);
+  const lastAutoLoadedPathRef = useRef<string | null>(null);
   const [audioOutputEnabled, setAudioOutputEnabled] = useState(true);
   const [audioDevices, setAudioDevices] = useState<AudioOutputSink[]>([
     { deviceId: 'default', label: '系統預設輸出裝置' },
@@ -209,17 +230,25 @@ export default function App() {
     }
   }, [timelinePlaying, timelinePosMs, audioUrl]);
 
-  const handleLoadAudioFile = async (file: File) => {
+  const decodeAndStoreAudio = async (
+    arrayBuf: ArrayBuffer,
+    fileName: string,
+    filePath: string | null,
+    blobMime: string,
+  ) => {
     setAudioNotice(null);
-    const nextUrl = URL.createObjectURL(file);
+    setAudioMissingPath(null);
+    const blob = new Blob([arrayBuf], { type: blobMime });
+    const nextUrl = URL.createObjectURL(blob);
     setAudioUrl(nextUrl);
-    setAudioName(file.name);
+    setAudioName(fileName);
+    setAudioPath(filePath);
+    if (filePath) lastAutoLoadedPathRef.current = filePath;
     sendCommand({ type: 'setTimeSource', source: 'audio' });
 
     try {
-      const arrayBuf = await file.arrayBuffer();
       const ctx = new AudioContext();
-      const decoded = await ctx.decodeAudioData(arrayBuf);
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
       const raw = decoded.getChannelData(0);
       const buckets = 420;
       const step = Math.max(1, Math.floor(raw.length / buckets));
@@ -242,7 +271,8 @@ export default function App() {
       const normalized = rmsBuckets.map((v) => Number(Math.pow(v / maxRms, 1.35).toFixed(3)));
       sendCommand({
         type: 'setTimelineAudio',
-        audio_file_name: file.name,
+        audio_file_name: fileName,
+        audio_file_path: filePath,
         waveform_peaks: normalized,
       });
       sendCommand({
@@ -250,16 +280,70 @@ export default function App() {
         duration_ms: Math.round(decoded.duration * 1000),
       });
       await ctx.close();
-      setAudioNotice('已將音訊波形嵌入目前燈表，另存燈表時會一併寫入 .dmxtimeline.json。');
+      setAudioNotice(
+        filePath
+          ? '已連結音檔路徑並嵌入 420 筆 RMS 波形，另存燈表後下次開啟會自動載入。'
+          : '已嵌入 420 筆 RMS 波形，另存燈表時會一併寫入 .dmxtimeline.json。',
+      );
     } catch {
       sendCommand({
         type: 'setTimelineAudio',
-        audio_file_name: file.name,
+        audio_file_name: fileName,
+        audio_file_path: filePath,
         waveform_peaks: [],
       });
       setAudioNotice('此音檔格式無法解碼波形，仍可使用時間軸與音檔播放對位。');
     }
   };
+
+  const handleLoadAudioFile = async (file: File) => {
+    const arrayBuf = await file.arrayBuffer();
+    await decodeAndStoreAudio(
+      arrayBuf,
+      file.name,
+      null,
+      file.type || audioMimeFromName(file.name),
+    );
+  };
+
+  const handlePickAudioNative = async () => {
+    const conn = connRef.current;
+    if (!conn) return;
+    const picked = await conn.pickAudioFilePath();
+    if (!picked) return;
+    try {
+      const bytes = await conn.readAudioFileBytes(picked);
+      const name = basenameFromPath(picked);
+      await decodeAndStoreAudio(bytes, name, picked, audioMimeFromName(name));
+    } catch (err) {
+      setAudioNotice(`讀取音檔失敗：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  // Auto-load saved `audioFilePath` when opening a timeline on desktop, or show relink prompt if missing.
+  const showAudioPath = snapshot?.engine.show.audioFilePath ?? null;
+  useEffect(() => {
+    if (isRemote || !showAudioPath || !connRef.current) return;
+    if (lastAutoLoadedPathRef.current === showAudioPath) return;
+    lastAutoLoadedPathRef.current = showAudioPath;
+    const conn = connRef.current;
+    void (async () => {
+      const exists = await conn.checkAudioFileExists(showAudioPath);
+      if (!exists) {
+        setAudioMissingPath(showAudioPath);
+        setAudioPath(showAudioPath);
+        setAudioUrl(null);
+        return;
+      }
+      try {
+        const bytes = await conn.readAudioFileBytes(showAudioPath);
+        const name = snapshotRef.current?.engine.show.audioFileName ?? basenameFromPath(showAudioPath);
+        await decodeAndStoreAudio(bytes, name, showAudioPath, audioMimeFromName(name));
+      } catch {
+        setAudioMissingPath(showAudioPath);
+      }
+    })();
+  }, [isRemote, showAudioPath]);
 
   const handleSeekAudio = (posMs: number) => {
     sendCommand({ type: 'timelineSeek', position_ms: posMs });
@@ -270,7 +354,9 @@ export default function App() {
 
   const sharedAudio: SharedAudioState = {
     audioName,
+    audioPath,
     audioUrl,
+    audioMissingPath,
     audioOutputEnabled,
     audioDevices,
     selectedSinkId,
@@ -279,6 +365,7 @@ export default function App() {
     onSelectSink: setSelectedSinkId,
     onRefreshDevices: (req) => void refreshAudioOutputs(req),
     onLoadAudioFile: (file) => void handleLoadAudioFile(file),
+    onPickAudioNative: () => void handlePickAudioNative(),
     onSeekAudio: handleSeekAudio,
   };
 

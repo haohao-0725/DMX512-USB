@@ -125,6 +125,8 @@ pub struct ShowFile {
     pub stage: Option<StageLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_file_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_file_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waveform_peaks: Vec<f32>,
 }
@@ -273,6 +275,7 @@ impl ShowFile {
             timecode_fps: TimecodeFps::default(),
             stage: Some(StageLayout::club_tripod_4_preset(&[])),
             audio_file_name: None,
+            audio_file_path: None,
             waveform_peaks: Vec::new(),
         }
     }
@@ -752,6 +755,7 @@ impl ShowFile {
                 delay_ms: 0,
                 chase_id: None,
                 fx: None,
+                fx_layers: Vec::new(),
                 notes: None,
             },
             Cue {
@@ -763,7 +767,8 @@ impl ShowFile {
                 fade_ms: 800,
                 delay_ms: 0,
                 chase_id: None,
-                fx: Some(FxConfig {
+                fx: None,
+                fx_layers: vec![FxConfig {
                     kind: FxKind::DimmerPulse,
                     target_fixture_ids: wash_ids.clone(),
                     speed_ms: 2_800,
@@ -772,7 +777,7 @@ impl ShowFile {
                     color_b: [0, 0, 0, 0],
                     intensity: 230,
                     strobe_hz: 4.0,
-                }),
+                }],
                 notes: Some("柔和呼吸波浪".to_string()),
             },
             Cue {
@@ -784,7 +789,8 @@ impl ShowFile {
                 fade_ms: 500,
                 delay_ms: 0,
                 chase_id: None,
-                fx: Some(FxConfig {
+                fx: None,
+                fx_layers: vec![FxConfig {
                     kind: FxKind::ColorAlt,
                     target_fixture_ids: par_ids.clone(),
                     speed_ms: 1_200,
@@ -793,7 +799,7 @@ impl ShowFile {
                     color_b: [0, 200, 255, 0],
                     intensity: 255,
                     strobe_hz: 6.0,
-                }),
+                }],
                 notes: None,
             },
             Cue {
@@ -805,7 +811,8 @@ impl ShowFile {
                 fade_ms: 400,
                 delay_ms: 0,
                 chase_id: None,
-                fx: Some(FxConfig {
+                fx: None,
+                fx_layers: vec![FxConfig {
                     kind: FxKind::ColorCycle,
                     target_fixture_ids: par_ids.clone(),
                     speed_ms: 2_400,
@@ -814,7 +821,7 @@ impl ShowFile {
                     color_b: [0, 0, 255, 0],
                     intensity: 255,
                     strobe_hz: 6.0,
-                }),
+                }],
                 notes: None,
             },
             Cue {
@@ -826,7 +833,8 @@ impl ShowFile {
                 fade_ms: 0,
                 delay_ms: 0,
                 chase_id: None,
-                fx: Some(FxConfig {
+                fx: None,
+                fx_layers: vec![FxConfig {
                     kind: FxKind::StrobeBurst,
                     target_fixture_ids: par_ids.clone(),
                     speed_ms: 800,
@@ -835,7 +843,7 @@ impl ShowFile {
                     color_b: [0, 0, 255, 0],
                     intensity: 255,
                     strobe_hz: 5.0,
-                }),
+                }],
                 notes: None,
             },
             Cue {
@@ -847,7 +855,8 @@ impl ShowFile {
                 fade_ms: 300,
                 delay_ms: 0,
                 chase_id: None,
-                fx: Some(FxConfig {
+                fx: None,
+                fx_layers: vec![FxConfig {
                     kind: FxKind::PanTiltSweep,
                     target_fixture_ids: beam_ids.clone(),
                     speed_ms: 3_600,
@@ -856,7 +865,7 @@ impl ShowFile {
                     color_b: [0, 0, 0, 0],
                     intensity: 255,
                     strobe_hz: 6.0,
-                }),
+                }],
                 notes: None,
             },
             Cue {
@@ -869,6 +878,7 @@ impl ShowFile {
                 delay_ms: 0,
                 chase_id: Some("chase-rgbw".to_string()),
                 fx: None,
+                fx_layers: Vec::new(),
                 notes: None,
             },
             Cue {
@@ -881,6 +891,7 @@ impl ShowFile {
                 delay_ms: 0,
                 chase_id: None,
                 fx: None,
+                fx_layers: Vec::new(),
                 notes: None,
             },
         ];
@@ -899,6 +910,7 @@ impl ShowFile {
             timecode_fps: TimecodeFps::Fps30,
             stage,
             audio_file_name: None,
+            audio_file_path: None,
             waveform_peaks: Vec::new(),
         };
         show.validate().expect("default club show must be valid");

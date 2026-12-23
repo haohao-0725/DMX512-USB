@@ -3,7 +3,7 @@
 use crate::address::DmxAddress;
 use crate::fixture::{ChannelRole, FixtureDefinition};
 use crate::merger::MergeLayer;
-use crate::show::PatchedFixture;
+use crate::show::{FixtureGroup, PatchedFixture};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
@@ -37,45 +37,49 @@ impl TimecodeFps {
     }
 }
 
-/// Controls which fixture categories are driven by timeline cues and FX.
-/// Unchecked categories remain completely free for live manual control during playback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Controls how `TimelineScope` selects which patched fixtures are driven by timeline cues/FX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScopeMode {
+    /// Timeline drives every patched fixture.
+    #[default]
+    All,
+    /// Timeline drives only fixtures belonging to `group_ids` or `fixture_ids`.
+    Include,
+    /// Timeline drives all fixtures except those in `group_ids` or `fixture_ids`.
+    Exclude,
+}
+
+/// Dynamic fixture/group mask controlling which lights a timeline owns during playback.
+/// Uncovered lights remain completely free for live manual control.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineScope {
-    #[serde(default = "default_true")]
-    pub wash: bool,
-    #[serde(default = "default_true")]
-    pub par: bool,
-    #[serde(default = "default_true")]
-    pub moving_head: bool,
-    #[serde(default = "default_true")]
-    pub other: bool,
-}
-
-const fn default_true() -> bool {
-    true
-}
-
-impl Default for TimelineScope {
-    fn default() -> Self {
-        Self {
-            wash: true,
-            par: true,
-            moving_head: true,
-            other: true,
-        }
-    }
+    #[serde(default)]
+    pub mode: ScopeMode,
+    #[serde(default)]
+    pub group_ids: Vec<String>,
+    #[serde(default)]
+    pub fixture_ids: Vec<String>,
 }
 
 impl TimelineScope {
-    pub const fn allows_category(self, category: crate::fixture::FixtureCategory) -> bool {
-        use crate::fixture::FixtureCategory;
-        match category {
-            FixtureCategory::Wash => self.wash,
-            FixtureCategory::Par => self.par,
-            FixtureCategory::MovingHead => self.moving_head,
-            FixtureCategory::Strobe | FixtureCategory::Dimmer | FixtureCategory::Other => self.other,
+    pub fn allows_fixture(&self, fixture_id: &str, groups: &[FixtureGroup]) -> bool {
+        match self.mode {
+            ScopeMode::All => true,
+            ScopeMode::Include => self.matches_target(fixture_id, groups),
+            ScopeMode::Exclude => !self.matches_target(fixture_id, groups),
         }
+    }
+
+    fn matches_target(&self, fixture_id: &str, groups: &[FixtureGroup]) -> bool {
+        if self.fixture_ids.iter().any(|id| id == fixture_id) {
+            return true;
+        }
+        groups.iter().any(|g| {
+            self.group_ids.iter().any(|gid| gid == &g.id)
+                && g.fixture_ids.iter().any(|fid| fid == fixture_id)
+        })
     }
 }
 
@@ -94,6 +98,7 @@ pub enum TimeSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FxKind {
+    StaticColor,
     ColorCycle,
     ColorAlt,
     DimmerPulse,
@@ -165,8 +170,23 @@ pub struct Cue {
     pub chase_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fx: Option<FxConfig>,
+    /// Multi-layer parametric FX stack evaluated in order on top of `fx` (SPEC-0007).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fx_layers: Vec<FxConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+}
+
+impl Cue {
+    /// Returns the combined FX layers in evaluation order (legacy `fx` first, then `fx_layers`).
+    pub fn resolved_fx_layers(&self) -> Vec<FxConfig> {
+        let mut out = Vec::with_capacity(self.fx_layers.len() + usize::from(self.fx.is_some()));
+        if let Some(legacy) = &self.fx {
+            out.push(legacy.clone());
+        }
+        out.extend(self.fx_layers.iter().cloned());
+        out
+    }
 }
 
 fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
@@ -241,6 +261,24 @@ pub fn evaluate_fx(
         };
 
         match fx.kind {
+            FxKind::StaticColor => {
+                set_role(layer, ChannelRole::Dimmer, fx.intensity);
+                if mode.channels.iter().any(|c| c.role == ChannelRole::Red) {
+                    set_role(layer, ChannelRole::Red, fx.color_a[0]);
+                    set_role(layer, ChannelRole::Green, fx.color_a[1]);
+                    set_role(layer, ChannelRole::Blue, fx.color_a[2]);
+                    set_role(layer, ChannelRole::White, fx.color_a[3]);
+                }
+                if mode.channels.iter().any(|c| c.role == ChannelRole::Pan) {
+                    for ch in &mode.channels {
+                        if ch.role == ChannelRole::Strobe {
+                            if let Ok(addr) = patched.channel_address(ch.index) {
+                                layer.set(addr, 105);
+                            }
+                        }
+                    }
+                }
+            }
             FxKind::ColorCycle => {
                 let (r, g, b) = hsv_to_rgb(phase, 1.0, 1.0);
                 set_role(layer, ChannelRole::Dimmer, fx.intensity);
@@ -305,6 +343,19 @@ pub fn evaluate_fx(
 
     // Touch unused import check safely when compiling minimal helpers.
     let _ = DmxAddress::MIN;
+}
+
+/// Evaluates multiple FX layers in order so later layers override earlier ones on shared channels.
+pub fn evaluate_fx_layers(
+    layers: &[FxConfig],
+    elapsed_ms: u64,
+    patch: &[PatchedFixture],
+    library: &[FixtureDefinition],
+    target_layer: &mut MergeLayer,
+) {
+    for fx in layers {
+        evaluate_fx(fx, elapsed_ms, patch, library, target_layer);
+    }
 }
 
 /// Formats integer milliseconds into SMPTE `HH:MM:SS:FF` (or `HH:MM:SS;FF` for 29.97 drop-frame).

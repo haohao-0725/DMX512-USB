@@ -43,6 +43,9 @@ export interface ConsoleConnection {
   importAnyText: (
     json: string,
   ) => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
+  pickAudioFilePath: () => Promise<string | null>;
+  checkAudioFileExists: (path: string) => Promise<boolean>;
+  readAudioFileBytes: (path: string) => Promise<ArrayBuffer>;
   close: () => void;
 }
 
@@ -304,6 +307,30 @@ export function createConsoleConnection(
     }
   };
 
+  const pickAudioFilePath = async (): Promise<string | null> => {
+    if (!isTauriRuntime()) return null;
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const selected = await open({
+      multiple: false,
+      filters: [
+        { name: 'Audio Files', extensions: ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac'] },
+      ],
+    });
+    if (!selected || Array.isArray(selected)) return null;
+    return selected;
+  };
+
+  const checkAudioFileExists = async (path: string): Promise<boolean> => {
+    if (!isTauriRuntime()) return false;
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<boolean>('check_audio_file_exists', { path });
+  };
+
+  const readAudioFileBytes = async (path: string): Promise<ArrayBuffer> => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<ArrayBuffer>('read_audio_file_bytes', { path });
+  };
+
   return {
     sendCommand,
     sendCommandChecked,
@@ -313,6 +340,9 @@ export function createConsoleConnection(
     pickAndListFolder,
     listFolder,
     importAnyText,
+    pickAudioFilePath,
+    checkAudioFileExists,
+    readAudioFileBytes,
     close: () => {
       disposed = true;
       window.clearTimeout(retryTimer);

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -15,19 +18,22 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { SharedAudioState } from '../App';
-import type { ConsoleConnection } from '../client';
+import { isTauriRuntime, type ConsoleConnection } from '../client';
 import { FolderPanel } from '../components/FolderPanel';
+import { FxLayersEditor, makeDefaultFxLayer } from '../components/FxLayersEditor';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import {
   FX_KIND_LABELS,
   formatTimeMs,
+  resolveCueFxLayers,
+  summarizeTimelineScope,
   type ConsoleSnapshot,
   type Cue,
   type EngineCommand,
-  type FxKind,
+  type FxConfig,
   type ProjectFileEntry,
+  type ScopeMode,
   type TimecodeFps,
-  type TimelineScope,
 } from '../types';
 
 interface TimelineViewProps {
@@ -51,11 +57,10 @@ const FPS_OPTIONS: { id: TimecodeFps; label: string }[] = [
 
 type CueMode = 'scene' | 'chase' | 'fx';
 
-const SCOPE_ITEMS: { key: keyof TimelineScope; label: string }[] = [
-  { key: 'wash', label: '面光' },
-  { key: 'par', label: '彩燈' },
-  { key: 'movingHead', label: 'Beam' },
-  { key: 'other', label: '其他' },
+const SCOPE_MODE_OPTIONS: { id: ScopeMode; label: string }[] = [
+  { id: 'all', label: '全部燈具' },
+  { id: 'include', label: '僅控管所選' },
+  { id: 'exclude', label: '排除所選' },
 ];
 
 export function TimelineView({
@@ -78,18 +83,18 @@ export function TimelineView({
   const peaks = show.waveformPeaks ?? [];
   const displayedAudioName = audio.audioName ?? show.audioFileName ?? null;
 
-  // Add Cue form
+  // Add / Edit Cue form
+  const [editingCueId, setEditingCueId] = useState<string | null>(null);
+  const [cueNumber, setCueNumber] = useState<string>('');
   const [cueName, setCueName] = useState('新 Cue');
   const [cueMode, setCueMode] = useState<CueMode>('fx');
   const [cueSceneId, setCueSceneId] = useState(show.scenes[0]?.id ?? '');
   const [cueChaseId, setCueChaseId] = useState(show.chases[0]?.id ?? '');
-  const [fxKind, setFxKind] = useState<FxKind>('color_cycle');
-  const [fxSpeedMs, setFxSpeedMs] = useState(2000);
-  const [fxSpread, setFxSpread] = useState(0.7);
-  const [fxStrobeHz, setFxStrobeHz] = useState(6);
+  const [fxLayers, setFxLayers] = useState<FxConfig[]>(() => [makeDefaultFxLayer()]);
   const [cueTimeSec, setCueTimeSec] = useState((engine.timelinePositionMs / 1000).toFixed(1));
   const [cueFadeMs, setCueFadeMs] = useState(400);
   const [cueDelayMs, setCueDelayMs] = useState(0);
+  const [showScopeFixtures, setShowScopeFixtures] = useState(false);
 
   // HiDPI crisp waveform & staggered cue badges.
   useEffect(() => {
@@ -206,35 +211,60 @@ export function TimelineView({
     setCueTimeSec((posMs / 1000).toFixed(1));
   };
 
-  const handleAddCue = (e: React.FormEvent) => {
+  const resetCueForm = () => {
+    setEditingCueId(null);
+    setCueNumber('');
+    setCueName(`新 Cue ${show.cues.length + 1}`);
+    setCueMode('fx');
+    setFxLayers([makeDefaultFxLayer()]);
+    setCueFadeMs(400);
+    setCueDelayMs(0);
+  };
+
+  const handleEditCue = (cue: Cue) => {
+    setEditingCueId(cue.id);
+    setCueNumber(String(cue.number));
+    setCueName(cue.name);
+    setCueSceneId(cue.sceneId);
+    setCueTimeSec(cue.timecodeMs !== undefined ? (cue.timecodeMs / 1000).toFixed(1) : '0.0');
+    setCueFadeMs(cue.fadeMs);
+    setCueDelayMs(cue.delayMs);
+    const resolved = resolveCueFxLayers(cue);
+    if (resolved.length > 0) {
+      setCueMode('fx');
+      setFxLayers(resolved);
+    } else if (cue.chaseId) {
+      setCueMode('chase');
+      setCueChaseId(cue.chaseId);
+      setFxLayers([]);
+    } else {
+      setCueMode('scene');
+      setFxLayers([]);
+    }
+  };
+
+  const handleSubmitCue = (e: React.FormEvent) => {
     e.preventDefault();
     const fallbackScene = show.scenes[0]?.id ?? '';
-    const nextNum = show.cues.length + 1;
+    const parsedNum = Number(cueNumber);
+    const nextNum =
+      editingCueId && Number.isFinite(parsedNum) && parsedNum > 0
+        ? parsedNum
+        : show.cues.length + 1;
     const cue: Cue = {
-      id: `cue-${Date.now()}`,
+      id: editingCueId ?? `cue-${Date.now()}`,
       number: nextNum,
       name: cueName.trim() || `Cue ${nextNum}`,
-      sceneId: cueMode === 'scene' ? cueSceneId || fallbackScene : fallbackScene,
+      sceneId: cueSceneId || fallbackScene,
       timecodeMs: Math.max(0, Math.round(Number(cueTimeSec) * 1000)),
       fadeMs: Math.max(0, Number(cueFadeMs)),
       delayMs: Math.max(0, Number(cueDelayMs)),
       chaseId: cueMode === 'chase' ? cueChaseId || show.chases[0]?.id : undefined,
-      fx:
-        cueMode === 'fx'
-          ? {
-              kind: fxKind,
-              targetFixtureIds: [],
-              speedMs: Number(fxSpeedMs),
-              phaseSpread: Number(fxSpread),
-              colorA: [255, 110, 0, 20],
-              colorB: [0, 200, 255, 0],
-              intensity: 255,
-              strobeHz: Number(fxStrobeHz),
-            }
-          : undefined,
+      fx: undefined,
+      fxLayers: cueMode === 'fx' ? fxLayers : [],
     };
     onCommand({ type: 'upsertCue', cue });
-    setCueName(`新 Cue ${nextNum + 1}`);
+    resetCueForm();
   };
 
   const handleSaveTimeline = async () => {
@@ -244,18 +274,48 @@ export function TimelineView({
       audioFileName: displayedAudioName ?? undefined,
     });
     if (res.ok) {
-      setSaveNotice(`已另存燈表（含波形與覆蓋範圍）：${res.path}`);
+      setSaveNotice(`已另存燈表（含波形、覆蓋目標與音檔路徑）：${res.path}`);
       if (folderPath) onRefreshFolder();
     } else if (res.error) {
       setSaveNotice(res.error);
     }
   };
 
-  const toggleScope = (key: keyof TimelineScope) => {
+  const setScopeMode = (mode: ScopeMode) => {
     onCommand({
       type: 'setTimelineScope',
-      scope: { ...timelineScope, [key]: !timelineScope[key] },
+      scope: { ...timelineScope, mode },
     });
+  };
+
+  const toggleScopeGroup = (groupId: string) => {
+    const cur = timelineScope.groupIds;
+    const nextGroups = cur.includes(groupId)
+      ? cur.filter((id) => id !== groupId)
+      : [...cur, groupId];
+    onCommand({
+      type: 'setTimelineScope',
+      scope: { ...timelineScope, mode: timelineScope.mode === 'all' ? 'include' : timelineScope.mode, groupIds: nextGroups },
+    });
+  };
+
+  const toggleScopeFixture = (fixtureId: string) => {
+    const cur = timelineScope.fixtureIds;
+    const nextFixtures = cur.includes(fixtureId)
+      ? cur.filter((id) => id !== fixtureId)
+      : [...cur, fixtureId];
+    onCommand({
+      type: 'setTimelineScope',
+      scope: { ...timelineScope, mode: timelineScope.mode === 'all' ? 'include' : timelineScope.mode, fixtureIds: nextFixtures },
+    });
+  };
+
+  const triggerPickAudio = () => {
+    if (isTauriRuntime()) {
+      audio.onPickAudioNative();
+    } else {
+      fileInputRef.current?.click();
+    }
   };
 
   return (
@@ -324,29 +384,6 @@ export function TimelineView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Track Scope Mask */}
-          <div className="flex items-center gap-1 bg-[#141415] border border-[rgba(237,237,237,0.08)] rounded-lg px-2 py-1">
-            <span className="text-[11px] text-[#85858b] mr-1">覆蓋軌道</span>
-            {SCOPE_ITEMS.map((item) => {
-              const on = timelineScope[item.key];
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggleScope(item.key)}
-                  className={`h-7 px-2 rounded text-xs cursor-pointer transition-colors ${
-                    on
-                      ? 'bg-[#232325] text-[#ededed] border border-[rgba(217,146,46,0.55)]'
-                      : 'text-[#85858b] border border-transparent hover:text-[#a1a1a6]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
           <button
             type="button"
             onClick={handleSaveTimeline}
@@ -375,6 +412,97 @@ export function TimelineView({
             ))}
           </select>
         </div>
+      </section>
+
+      {/* Dynamic Scope Bar driven by current Patch's Groups & Fixtures (SPEC-0007) */}
+      <section className="surface-card px-4 py-2.5 flex flex-col gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[#85858b]">覆蓋目標</span>
+            <div className="inline-flex rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-0.5 gap-0.5">
+              {SCOPE_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={timelineScope.mode === opt.id}
+                  onClick={() => setScopeMode(opt.id)}
+                  className={`h-7 px-2.5 rounded-md cursor-pointer transition-colors ${
+                    timelineScope.mode === opt.id
+                      ? 'bg-[#232325] text-[#ededed] border border-[rgba(217,146,46,0.5)]'
+                      : 'text-[#85858b] hover:text-[#ededed] border border-transparent'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-[#a1a1a6]">
+              目前：{summarizeTimelineScope(timelineScope, show.groups, show.patch)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowScopeFixtures((v) => !v)}
+            className="h-7 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {showScopeFixtures ? <ChevronUp size={13} strokeWidth={1.5} /> : <ChevronDown size={13} strokeWidth={1.5} />}
+            個別燈具（{timelineScope.fixtureIds.length}）
+          </button>
+        </div>
+
+        {timelineScope.mode !== 'all' || show.groups.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {show.groups.map((g) => {
+              const selected = timelineScope.groupIds.includes(g.id);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleScopeGroup(g.id)}
+                  className={`h-7 px-2.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer ${
+                    selected
+                      ? 'bg-[rgba(217,146,46,0.16)] border-[#d9922e] text-[#ededed]'
+                      : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6] hover:text-[#ededed]'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: g.colorHex ?? '#85858b' }}
+                  />
+                  <span>{g.name}</span>
+                  <span className="font-mono-num text-[10px] text-[#85858b]">
+                    {g.fixtureIds.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {showScopeFixtures ? (
+          <div className="flex flex-wrap gap-1 pt-1 border-t border-[rgba(237,237,237,0.06)]">
+            {show.patch.map((p) => {
+              const selected = timelineScope.fixtureIds.includes(p.id);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleScopeFixture(p.id)}
+                  className={`h-6 px-2 rounded border text-[11px] cursor-pointer ${
+                    selected
+                      ? 'bg-[#232325] border-[#38bdf8] text-[#ededed]'
+                      : 'bg-[#141415] border-[rgba(237,237,237,0.06)] text-[#85858b] hover:text-[#ededed]'
+                  }`}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </section>
 
       {saveNotice ? (
@@ -408,9 +536,11 @@ export function TimelineView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
             <span className="font-mono-num text-xs text-[#85858b]">
-              {engine.activeFx
-                ? `FX 執行中：${FX_KIND_LABELS[engine.activeFx.kind]}`
-                : `${show.cues.length} 個 Cue`}
+              {engine.activeFxLayers && engine.activeFxLayers.length > 0
+                ? `${engine.activeFxLayers.length} 層 FX 執行中`
+                : engine.activeFx
+                  ? `FX 執行中：${FX_KIND_LABELS[engine.activeFx.kind]}`
+                  : `${show.cues.length} 個 Cue`}
             </span>
           </div>
 
@@ -434,16 +564,25 @@ export function TimelineView({
                 ) : (
                   show.cues.map((cue) => {
                     const active = engine.activeCueId === cue.id;
-                    const badge = cue.fx
-                      ? FX_KIND_LABELS[cue.fx.kind]
-                      : cue.chaseId
-                        ? 'Chase 輪替'
-                        : '靜態場景';
+                    const editing = editingCueId === cue.id;
+                    const layers = resolveCueFxLayers(cue);
+                    const badge =
+                      layers.length > 1
+                        ? `${layers.length} 層：${layers.map((l) => FX_KIND_LABELS[l.kind]).slice(0, 2).join(' + ')}`
+                        : layers.length === 1
+                          ? FX_KIND_LABELS[layers[0].kind]
+                          : cue.chaseId
+                            ? 'Chase 輪替'
+                            : '靜態場景';
                     return (
                       <tr
                         key={cue.id}
                         className={`border-b border-[rgba(237,237,237,0.06)] ${
-                          active ? 'bg-[rgba(56,189,248,0.14)]' : 'hover:bg-[#1e1e20]'
+                          active
+                            ? 'bg-[rgba(56,189,248,0.14)]'
+                            : editing
+                              ? 'bg-[rgba(217,146,46,0.12)]'
+                              : 'hover:bg-[#1e1e20]'
                         }`}
                       >
                         <td className="py-2 pr-2 font-mono-num text-[#ededed]">{cue.number}</td>
@@ -470,6 +609,14 @@ export function TimelineView({
                           </button>
                           <button
                             type="button"
+                            onClick={() => handleEditCue(cue)}
+                            className="h-7 w-7 inline-flex items-center justify-center rounded text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+                            title="編輯 Cue"
+                          >
+                            <Pencil size={13} strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => onCommand({ type: 'deleteCue', cue_id: cue.id })}
                             className="h-7 w-7 inline-flex items-center justify-center rounded text-[#85858b] hover:text-[#e5484d] cursor-pointer"
                             title="刪除 Cue"
@@ -486,7 +633,7 @@ export function TimelineView({
           </div>
 
           <form
-            onSubmit={handleAddCue}
+            onSubmit={handleSubmitCue}
             className="flex flex-col gap-2 border-t border-[rgba(237,237,237,0.08)] pt-3 text-xs"
           >
             <div className="grid grid-cols-[1fr_108px_68px_68px] gap-1.5">
@@ -499,10 +646,16 @@ export function TimelineView({
               />
               <select
                 value={cueMode}
-                onChange={(e) => setCueMode(e.target.value as CueMode)}
+                onChange={(e) => {
+                  const next = e.target.value as CueMode;
+                  setCueMode(next);
+                  if (next === 'fx' && fxLayers.length === 0) {
+                    setFxLayers([makeDefaultFxLayer()]);
+                  }
+                }}
                 className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
               >
-                <option value="fx">動態 FX</option>
+                <option value="fx">多層 FX</option>
                 <option value="chase">Chase 輪替</option>
                 <option value="scene">靜態場景</option>
               </select>
@@ -526,49 +679,28 @@ export function TimelineView({
               />
             </div>
 
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-[#85858b] shrink-0">底層場景</span>
+              <select
+                value={cueSceneId || show.scenes[0]?.id || ''}
+                onChange={(e) => setCueSceneId(e.target.value)}
+                className="h-7 flex-1 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-xs text-[#ededed]"
+              >
+                {show.scenes.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {cueMode === 'fx' ? (
-              <div className="grid grid-cols-[1fr_72px_72px_68px] gap-1.5">
-                <select
-                  value={fxKind}
-                  onChange={(e) => setFxKind(e.target.value as FxKind)}
-                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
-                >
-                  {(Object.keys(FX_KIND_LABELS) as FxKind[]).map((k) => (
-                    <option key={k} value={k}>
-                      {FX_KIND_LABELS[k]}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  step={100}
-                  min={200}
-                  value={fxSpeedMs}
-                  onChange={(e) => setFxSpeedMs(Number(e.target.value))}
-                  title="週期速度 ms"
-                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
-                />
-                <input
-                  type="number"
-                  step={0.1}
-                  min={0}
-                  max={1}
-                  value={fxSpread}
-                  onChange={(e) => setFxSpread(Number(e.target.value))}
-                  title="波浪相位差 0~1"
-                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
-                />
-                <input
-                  type="number"
-                  step={0.5}
-                  min={0.5}
-                  max={20}
-                  value={fxStrobeHz}
-                  onChange={(e) => setFxStrobeHz(Number(e.target.value))}
-                  title="爆閃 Hz"
-                  className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
-                />
-              </div>
+              <FxLayersEditor
+                layers={fxLayers}
+                groups={show.groups}
+                patch={show.patch}
+                onChange={setFxLayers}
+              />
             ) : cueMode === 'chase' ? (
               <select
                 value={cueChaseId || show.chases[0]?.id || ''}
@@ -581,19 +713,7 @@ export function TimelineView({
                   </option>
                 ))}
               </select>
-            ) : (
-              <select
-                value={cueSceneId || show.scenes[0]?.id || ''}
-                onChange={(e) => setCueSceneId(e.target.value)}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
-              >
-                {show.scenes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            ) : null}
 
             <div className="flex items-center justify-between gap-2">
               <label className="inline-flex items-center gap-1.5 text-[#85858b]">
@@ -607,13 +727,24 @@ export function TimelineView({
                   className="w-16 h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
                 />
               </label>
-              <button
-                type="submit"
-                className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus size={14} strokeWidth={1.5} />
-                加入 Cue
-              </button>
+              <div className="flex items-center gap-1.5">
+                {editingCueId ? (
+                  <button
+                    type="button"
+                    onClick={resetCueForm}
+                    className="h-8 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
+                  >
+                    取消編輯
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus size={14} strokeWidth={1.5} />
+                  {editingCueId ? '更新 Cue' : '加入 Cue'}
+                </button>
+              </div>
             </div>
           </form>
         </section>
@@ -687,7 +818,7 @@ export function TimelineView({
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={triggerPickAudio}
               className="h-8 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
             >
               <Music size={14} strokeWidth={1.5} />
@@ -707,17 +838,37 @@ export function TimelineView({
           </div>
         </div>
 
+        {audio.audioMissingPath ? (
+          <div className="rounded-lg bg-[rgba(217,146,46,0.14)] border border-[rgba(217,146,46,0.45)] px-3 py-2 text-xs text-[#ededed] flex flex-wrap items-center justify-between gap-2">
+            <span className="break-all">
+              找不到原音檔路徑：<span className="font-mono-num text-[#a1a1a6]">{audio.audioMissingPath}</span>（已保留嵌入波形與 Cue）
+            </span>
+            <button
+              type="button"
+              onClick={triggerPickAudio}
+              className="h-7 px-2.5 rounded bg-[#d9922e] text-[#141415] font-medium shrink-0 cursor-pointer"
+            >
+              重新連結音檔
+            </button>
+          </div>
+        ) : null}
+
         {displayedAudioName ? (
           <div className="text-xs text-[#a1a1a6] flex flex-wrap items-center gap-2">
             <span>音檔：{displayedAudioName}</span>
-            {peaks.length > 0 ? (
-              <span className="font-mono-num text-[11px] text-[#85858b]">
-                （已嵌入 {peaks.length} 筆波形點）
+            {audio.audioPath ? (
+              <span className="font-mono-num text-[11px] text-[#85858b] truncate max-w-[420px]" title={audio.audioPath}>
+                {audio.audioPath}
               </span>
             ) : null}
-            {!audio.audioUrl && show.audioFileName ? (
+            {peaks.length > 0 ? (
+              <span className="font-mono-num text-[11px] text-[#85858b]">
+                （已嵌入 {peaks.length} 筆 RMS 波形點）
+              </span>
+            ) : null}
+            {!audio.audioUrl && !audio.audioMissingPath && show.audioFileName ? (
               <span className="text-[11px] text-[#d9922e]">
-                目前顯示已存波形，若要由電腦播放聲音請重新載入對應音檔。
+                目前顯示已存波形，若要由電腦播放聲音請重新連結音檔。
               </span>
             ) : null}
           </div>

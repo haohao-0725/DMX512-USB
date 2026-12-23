@@ -85,6 +85,21 @@ fn load_project_file(
 }
 
 #[tauri::command]
+fn check_audio_file_exists(path: String) -> bool {
+    std::path::Path::new(&path).is_file()
+}
+
+#[tauri::command]
+fn read_audio_file_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    let meta = fs::metadata(&path).map_err(|e| format!("找不到音檔 {path}：{e}"))?;
+    if meta.len() > 100 * 1024 * 1024 {
+        return Err("音檔超過 100 MiB 上限，無法自動載入。".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("無法讀取音檔 {path}：{e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 fn list_project_files(dir_path: String) -> Result<Vec<commands::ProjectFileEntry>, String> {
     let entries = fs::read_dir(&dir_path).map_err(|e| format!("無法讀取資料夾 {dir_path}：{e}"))?;
     let mut results = Vec::new();
@@ -169,7 +184,9 @@ pub fn run() {
             export_show_json,
             export_split_json,
             load_project_file,
-            list_project_files
+            list_project_files,
+            check_audio_file_exists,
+            read_audio_file_bytes
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

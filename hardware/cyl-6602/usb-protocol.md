@@ -107,6 +107,7 @@
 - [x] 送出 `0x40 / bRequest=(rand_byte ^ 0x02)`：整幀 512 bytes 與非 0 `wIndex` 區段寫入
 - [x] 量測單幀 512 bytes 的實際耗時與最大穩定幀率（~19.05 ms / 52.5 fps）
 - [x] 用 nanoDLA 確認 DMX 輸出值、非 0 `wIndex`、`SetSingleChannel` 與錯誤 `bRequest` 的實際線路行為
-- [x] 確認 `OUT1` / `OUT2` 為同步鏡像、DMX `BREAK`/`MAB`/`44.04 fps`
-- [ ] 確認本次 nanoDLA `D0`/`D1` 夾的是 `XLR 2` 還是 `XLR 3`（反相極性複核）與紅燈亮滅條件
+- [x] 確認 `OUT1` / `OUT2` 為同步鏡像、DMX `BREAK`/`MAB`/`44.04 fps`、`OUT2` 差動互補 99.58%
+- [x] 確認紅燈行為（下 USB 命令時閃一下）與輸出極性（**兩口皆反相**；`OUT1` `SN75176BP #1 Pin 7` 異常偏低 `0.38 V`）
+- [ ] 硬體修復（更換 `OUT1` `SN75176BP #1` + `2 ↔ 3` 反相修正）後，以 nanoDLA 複驗 `XLR 3` 為正相
 - [ ] （選測）以示波器確認 `~417 ns` 轉態毛刺與接燈實測

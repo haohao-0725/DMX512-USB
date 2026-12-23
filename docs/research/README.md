@@ -13,5 +13,5 @@
 
 | 日期 | 主題 | 結論 |
 | --- | --- | --- |
-| [2026-12-23](2026-12-23-nanodla-dmx-verification.md) | nanoDLA 擷取與 DMX512 閉環驗證 | ANSI E1.11 時序全過（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`、512 slots）、`OUT1`/`OUT2` 鏡像、支援 `wIndex>0` 與 `SetSingleChannel`、自主刷新；待確認 `D0`/`D1` 夾孔極性 |
+| [2026-12-23](2026-12-23-nanodla-dmx-verification.md) | nanoDLA 擷取與 DMX512 閉環驗證 | 時序全過（`BREAK=107 µs`、`MAB=23.5 µs`、`44.04 fps`）、`OUT2` 差動 99.58% 互補但**兩口極性反相**、`OUT1 Pin 7` 異常 `0.38 V`、紅燈下 cmd 閃一下 |
 | [2026-12-22](2026-12-22-cyl6602-phase0-analysis.md) | CYL-6602 照片複查、電表量測、USB descriptor 與原廠 DLL 靜態分析 | 確認 `VID_2008:PID_1066`、無隔離、DE/RE 常駐 TX、XLR 為標準接腳（`2↔3=140 Ω`）、綠燈 5V / 紅燈 PC0、SS14 箝位、TXD→74HC04D Pin 5、協定 `0x11` + `rand_byte ^ 0x02` |

@@ -11,7 +11,7 @@
 | USB 身分 | VID `0x2008` / PID `0x1066` / `bcdDevice` `0x0505` / Serial `USB-DMX512001` | [已驗證] [usb-descriptors.md](usb-descriptors.md) |
 | 輸入 | 1 × USB Type-B（Low-Speed USB 1.1，0 endpoint，僅 EP0） | [已驗證] 照片 05、[usb-descriptors.md](usb-descriptors.md) |
 | 輸出 | 2 × XLR 3-pin 母座（DMX OUT1、DMX OUT2），附 PUSH 卡榫；子板版本 `V1.0` | [已驗證] 照片 06、使用者目視確認 |
-| 面板指示燈 | 綠燈接 `5V`（電源燈，插上即亮）；紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（Active-Low 狀態燈） | [已驗證] 照片 04/05、使用者實測 |
+| 面板指示燈 | 綠燈接 `5V`（電源燈，插上即亮）；紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`（下 USB 命令時閃一下） | [已驗證] 照片 04/05、使用者實測 |
 | 供電 | USB bus power（descriptor 宣告 500 mA），無外部電源 | [已驗證] 照片、[usb-descriptors.md](usb-descriptors.md) |
 | MCU | Atmel / Microchip ATmega8A，TQFP-32（`ATMEGA8A / U-TH / 354 9L / 23248UV`） | [已驗證] 照片 03 |
 | 時脈 | 12.000 MHz 石英振盪器 | [已驗證] 照片 03 |
@@ -24,10 +24,13 @@
 | 原廠驅動 | `libusb-win32 1.2.2.0`（2010 年，無簽章）；**本機已改綁 Windows 內建 `WinUSB`** | [已驗證] Zadig 2.9 綁定完成 |
 
 > [!WARNING]
-> 原廠文件宣稱「光電隔離」，但實測 **6N137 兩側共 VCC / 共 GND 且無隔離電源模組**，實際上沒有電氣隔離；正式演出建議在輸出端外接 DMX 光電隔離分配器。
+> 本機已知 **3 項硬體問題 / 限制**：
+> 1. **輸出極性反相（兩口皆然）**：`SN75176BP Pin 4 (D)` 在 blackout 時已為 `4.00 V`（`81.8%` HIGH），導致 **`XLR 2 (B)` 為正相、`XLR 3 (A)` 為反相**，與標準 DMX512 極性相反。接標準燈具需做 `2 ↔ 3` 反相轉接線，或對調 3-pin 端子兩側的 `A` / `B`（不動中間 `GND`）。
+> 2. **`OUT1` 的 `SN75176BP #1` `Pin 7 (B)` 輸出異常**：blackout 時僅 `0.38 V`（對比 `OUT2` 正常的 `1.54 V`），疑似高側驅動損壞；`OUT2` 差動輸出確認健康。
+> 3. **無實際電氣隔離**：6N137 兩側共 VCC / 共 GND 且無隔離電源模組；正式演出建議在輸出端外接 DMX 光電隔離分配器。
 
 > [!NOTE]
-> 經第三次含孔間電阻複測（`2↔3 = 140 Ω`），**XLR 1 / 2 / 3 確認為標準 DMX512 排列**（`1=GND`、`2=Data−`、`3=Data+`），先前誤將正/背面 `1`、`2` 記反；無須反接。
+> 腳位位置（`1=GND`、`2=B`、`3=A`、`2↔3 = 140 Ω`）本身符合標準 XLR-3；反的是**訊號邏輯極性**。
 
 ## 文件索引
 
@@ -50,6 +53,7 @@
 - [x] 原廠驅動類型與協定靜態分析 → `libusb-win32 1.2.2.0`（無簽章）、握手 `0x11` + `rand_byte ^ 0x02`
 - [x] **確認 XLR 1 / 2 / 3 接腳對應** → **標準 DMX512 XLR-3**（`1=GND, 2=Data−, 3=Data+`；`2↔3 = 140 Ω`）
 - [x] **確認綠 / 紅 LED 硬體接法** → 綠燈接 `5V`（電源燈）、紅燈負極經 `1K` 接 `ATmega8A Pin 23 (PC0)`
-- [x] **綁定 WinUSB 並完成 nanoDLA 閉環驗證** → ANSI E1.11 時序全過（`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots）、`OUT1`/`OUT2` 同步鏡像、紅燈可正常亮起
-- [ ] 確認 nanoDLA `D0`/`D1` 夾的是 `XLR 2` 還是 `XLR 3`（複核輸出極性）、補記紅燈亮滅時機
+- [x] **綁定 WinUSB 並完成 nanoDLA 閉環驗證** → ANSI E1.11 時序全過（`BREAK≈107 µs`、`MAB≈23.5 µs`、`44.04 fps`、512 slots）、`OUT1`/`OUT2` 同步鏡像、紅燈下 cmd 時閃一下
+- [x] **確認輸出極性與差動健康度** → `OUT2` 差動互補 99.58% 健康，但**兩口極性皆反相**（`Pin 4=4.00 V`）；**`OUT1` `SN75176BP #1 Pin 7` 異常（`0.38 V`）**
+- [ ] 硬體修復：更換 `OUT1` `SN75176BP #1`，並交換 `2 ↔ 3`（端子對調或反相轉接線）後以 nanoDLA 複驗 `XLR 3` 為正相
 - [ ] （選做）示波器確認 `~417 ns` 轉態毛刺與 `6-pin ISP` 接腳順序

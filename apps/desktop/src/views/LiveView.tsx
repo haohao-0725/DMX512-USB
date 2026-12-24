@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Camera,
+  Eraser,
   PanelRight,
   PanelTop,
   Pencil,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
+import { HoldButton } from '../components/HoldButton';
 import { NumericInput } from '../components/NumericInput';
 import { SceneSwatch } from '../components/SceneSwatch';
 import { Stage3DPreview } from '../components/Stage3DPreview';
@@ -626,7 +628,18 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1600px] mx-auto w-full">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs text-[#a1a1a6]">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#a1a1a6]">
+          {manualEntryCount > 0 ? (
+            <HoldButton
+              size="sm"
+              holdMs={450}
+              label={`按住清空手動記憶（${manualEntryCount} 軌）`}
+              holdingLabel="放開取消…"
+              icon={<Eraser size={13} strokeWidth={1.5} className="text-[#e5484d]" />}
+              onConfirm={() => onCommand({ type: 'clearProgrammer' })}
+              className="border-[rgba(229,72,77,0.4)]"
+            />
+          ) : null}
           {engine.activeCueId || engine.activeFx || engine.activeChaseId || engine.activeSceneId ? (
             <button
               type="button"
@@ -1107,25 +1120,54 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                 {sceneEditorKind === 'overlay' ? (
                   <div className="flex flex-col gap-2 pt-2 border-t border-[rgba(237,237,237,0.06)]">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <button
-                        type="button"
-                        disabled={manualEntryCount === 0}
-                        onClick={importManualIntoOverlay}
-                        className="h-7 px-2.5 rounded bg-[rgba(56,189,248,0.14)] border border-[rgba(56,189,248,0.45)] text-[11px] text-[#ededed] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                        title="把目前現場手動調整過的滑桿數值（含不同顆 Beam 各自的 Pan/Tilt）直接匯入"
-                      >
-                        <RefreshCw size={12} strokeWidth={1.5} className="text-[#38bdf8]" />
-                        匯入目前手動調整（{manualEntryCount} 軌）
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={manualEntryCount === 0}
+                          onClick={importManualIntoOverlay}
+                          className="h-7 px-2.5 rounded bg-[rgba(56,189,248,0.14)] border border-[rgba(56,189,248,0.45)] text-[11px] text-[#ededed] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          title="把目前現場手動調整過的滑桿數值（含不同顆 Beam 各自的 Pan/Tilt）直接匯入"
+                        >
+                          <RefreshCw size={12} strokeWidth={1.5} className="text-[#38bdf8]" />
+                          匯入目前手動調整（{manualEntryCount} 軌）
+                        </button>
+                        {manualEntryCount > 0 ? (
+                          <HoldButton
+                            size="xs"
+                            holdMs={450}
+                            label="清空手動記憶"
+                            holdingLabel="按住清空…"
+                            icon={<Eraser size={11} strokeWidth={1.5} className="text-[#e5484d]" />}
+                            onConfirm={() => onCommand({ type: 'clearProgrammer' })}
+                            className="border-[rgba(229,72,77,0.38)]"
+                          />
+                        ) : null}
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setShowManualAdder((v) => !v)}
-                        className="h-7 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus size={12} strokeWidth={1.5} />
-                        {showManualAdder ? '收合手動加入' : '手動加入軌道'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {overlayTotalCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOverlayValues([]);
+                              setOverlayRawSpec('');
+                            }}
+                            className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.08)] text-[11px] text-[#a1a1a6] hover:text-[#e5484d] inline-flex items-center gap-1 cursor-pointer"
+                            title="只清空目前正在編輯的覆蓋清單，不影響現場輸出"
+                          >
+                            <Trash2 size={11} strokeWidth={1.5} />
+                            清空清單
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => setShowManualAdder((v) => !v)}
+                          className="h-7 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[11px] text-[#a1a1a6] hover:text-[#ededed] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus size={12} strokeWidth={1.5} />
+                          {showManualAdder ? '收合手動加入' : '手動加入軌道'}
+                        </button>
+                      </div>
                     </div>
 
                     {groupedOverlayRows.length > 0 ? (

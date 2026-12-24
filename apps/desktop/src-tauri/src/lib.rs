@@ -7,7 +7,7 @@ use serde::Serialize;
 use server::{build_router, discover_lan_urls, mime_from_path, AssetResolver, ServerState};
 use std::fs;
 use std::sync::{Arc, Mutex};
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
@@ -72,6 +72,24 @@ fn export_split_json(
         "show" => host.export_show_json(),
         other => Err(format!("未知存檔類型：{other}")),
     }
+}
+
+#[tauri::command]
+fn execute_command(
+    cmd: commands::EngineCommand,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<commands::ConsoleSnapshot, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.execute(cmd)
+}
+
+#[tauri::command]
+fn import_any_json(
+    json: String,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<commands::ConsoleSnapshot, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.import_any_json(&json).map(|(_, snap)| snap)
 }
 
 #[tauri::command]
@@ -179,6 +197,8 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             get_server_info,
+            execute_command,
+            import_any_json,
             save_show_file,
             load_show_file,
             export_show_json,
@@ -190,6 +210,9 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            if let Ok(cfg_dir) = handle.path().app_config_dir() {
+                host_for_setup.attach_remote_pages_path(cfg_dir.join("remote-pages.json"));
+            }
             let resolver: AssetResolver = Arc::new(move |path: &str| {
                 let asset = handle.asset_resolver().get(path.to_string())?;
                 Some((asset.bytes, mime_from_path(path)))

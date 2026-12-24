@@ -122,6 +122,16 @@ export function TopBar({
           >
             {DESKTOP_TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
+              const isDirty =
+                (id === 'timeline' && snapshot?.engine.dirtyTimeline) ||
+                (id === 'stage' && snapshot?.engine.dirtyStage) ||
+                (id === 'patch' && snapshot?.engine.dirtyPatch) ||
+                (id === 'show' &&
+                  Boolean(
+                    snapshot?.engine.dirtyPatch ||
+                      snapshot?.engine.dirtyStage ||
+                      snapshot?.engine.dirtyTimeline,
+                  ));
               return (
                 <button
                   key={id}
@@ -135,6 +145,12 @@ export function TopBar({
                 >
                   <Icon size={15} strokeWidth={1.5} className="shrink-0" />
                   <span>{label}</span>
+                  {isDirty ? (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-[#d9922e] shrink-0"
+                      title="有尚未儲存的變更"
+                    />
+                  ) : null}
                 </button>
               );
             })}

@@ -1,8 +1,9 @@
 use crate::commands::{EngineCommand, ServerMessage};
 use crate::engine_host::EngineHost;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::{header, StatusCode, Uri};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -71,6 +72,62 @@ pub fn mime_from_path(path: &str) -> &'static str {
     }
 }
 
+pub fn is_allowed_cors_origin(origin: &str) -> bool {
+    if matches!(
+        origin,
+        "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost"
+    ) {
+        return true;
+    }
+    if let Some(rest) = origin
+        .strip_prefix("http://localhost:")
+        .or_else(|| origin.strip_prefix("http://127.0.0.1:"))
+    {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    matches!(origin, "http://localhost" | "http://127.0.0.1")
+}
+
+async fn api_cors_middleware(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    if !is_api {
+        return next.run(req).await;
+    }
+
+    let allowed_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|origin| is_allowed_cors_origin(origin))
+        .and_then(|origin| HeaderValue::from_str(origin).ok());
+
+    if req.method() == Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        if let Some(origin) = allowed_origin {
+            let headers = res.headers_mut();
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, POST, OPTIONS"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("Content-Type"),
+            );
+        }
+        return res;
+    }
+
+    let mut res = next.run(req).await;
+    if let Some(origin) = allowed_origin {
+        let headers = res.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    res
+}
+
 pub fn build_router(state: ServerState) -> Router {
     Router::new()
         .route("/api/state", get(get_state))
@@ -81,6 +138,7 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/import", post(import_any))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
+        .layer(middleware::from_fn(api_cors_middleware))
         .with_state(state)
 }
 
@@ -189,7 +247,7 @@ async fn handle_socket(socket: WebSocket, state: ServerState, is_remote: bool) {
 
     // Immediately push full engine snapshot so reconnects resync atomically.
     let initial = ServerMessage::State {
-        snapshot: state.host.snapshot(None),
+        snapshot: Box::new(state.host.snapshot(None)),
     };
     if let Ok(json) = serde_json::to_string(&initial) {
         if sender.send(Message::Text(json.into())).await.is_err() {
@@ -212,9 +270,8 @@ async fn handle_socket(socket: WebSocket, state: ServerState, is_remote: bool) {
         if let Message::Text(text) = msg {
             match serde_json::from_str::<EngineCommand>(text.as_str()) {
                 Ok(cmd) => {
-                    if let Err(err) = state.host.execute(cmd) {
+                    if let Err(err) = state.host.execute_no_snapshot(cmd) {
                         debug!(error = %err, "command rejected");
-                        // Broadcast errors only as command snapshot error or send directly via REST.
                         let _ = state.host.snapshot(Some(err));
                     }
                 }
@@ -302,6 +359,61 @@ mod tests {
         assert!(err.contains("overlaps"));
 
         host.shutdown();
+    }
+
+    #[test]
+    fn remote_pages_persist_to_disk_and_broadcast() {
+        let tmp = std::env::temp_dir().join(format!(
+            "dmx-remote-pages-test-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+
+        let host = EngineHost::start_simulator_only(17412, vec![]);
+        host.attach_remote_pages_path(tmp.clone());
+        let page = crate::commands::RemotePage {
+            id: "pg-1".to_string(),
+            name: "主唱區".to_string(),
+            group_ids: vec!["all-wash".to_string()],
+            fixture_ids: vec!["par-1".to_string()],
+        };
+        host.execute(EngineCommand::UpsertRemotePage { page: page.clone() })
+            .unwrap();
+        assert_eq!(host.snapshot(None).remote_pages, vec![page.clone()]);
+
+        // Update existing page in place
+        let updated = crate::commands::RemotePage {
+            name: "主唱與彩燈".to_string(),
+            ..page
+        };
+        host.execute(EngineCommand::UpsertRemotePage {
+            page: updated.clone(),
+        })
+        .unwrap();
+        host.shutdown();
+
+        // Reload in a fresh host and confirm persistence
+        let host2 = EngineHost::start_simulator_only(17412, vec![]);
+        host2.attach_remote_pages_path(tmp.clone());
+        assert_eq!(host2.snapshot(None).remote_pages, vec![updated]);
+        host2.execute(EngineCommand::DeleteRemotePage {
+            page_id: "pg-1".to_string(),
+        })
+        .unwrap();
+        assert!(host2.snapshot(None).remote_pages.is_empty());
+        host2.shutdown();
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn cors_allowlist_accepts_tauri_and_loopback_only() {
+        assert!(is_allowed_cors_origin("http://tauri.localhost"));
+        assert!(is_allowed_cors_origin("https://tauri.localhost"));
+        assert!(is_allowed_cors_origin("tauri://localhost"));
+        assert!(is_allowed_cors_origin("http://localhost:5173"));
+        assert!(is_allowed_cors_origin("http://127.0.0.1:17412"));
+        assert!(!is_allowed_cors_origin("https://evil.example.com"));
+        assert!(!is_allowed_cors_origin("http://127.0.0.1:notaport"));
     }
 
     #[test]

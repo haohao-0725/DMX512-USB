@@ -101,10 +101,14 @@ export interface RawChannelValue {
   value: number;
 }
 
+export type SceneKind = 'full' | 'overlay';
+
 export interface Scene {
   id: string;
   name: string;
+  kind?: SceneKind;
   colorHint?: string;
+  colorHint2?: string;
   fadeMs: number;
   values: SceneValue[];
   rawValues?: RawChannelValue[];
@@ -297,6 +301,7 @@ export interface EngineSnapshot {
   autoFadeEnabled: boolean;
   autoFadeMs: number;
   activeSceneId?: string;
+  activeOverlaySceneIds?: string[];
   activeChaseId?: string;
   chaseStepIndex: number;
   chaseIntervalMs?: number;
@@ -310,11 +315,21 @@ export interface EngineSnapshot {
   timecodeFormatted: string;
   timeSource: TimeSource;
   timelineScope: TimelineScope;
+  dirtyPatch: boolean;
+  dirtyStage: boolean;
+  dirtyTimeline: boolean;
   groupLevels: Record<string, number>;
   outputChannels: number[];
   manualTargets: Record<string, number>;
   stage: StageLayout;
   show: ShowFile;
+}
+
+export interface RemotePage {
+  id: string;
+  name: string;
+  groupIds: string[];
+  fixtureIds: string[];
 }
 
 export interface ConsoleSnapshot {
@@ -325,6 +340,43 @@ export interface ConsoleSnapshot {
   targetFps: number;
   serverPort: number;
   lanUrls: string[];
+  remoteClientCount: number;
+  remotePages: RemotePage[];
+  lastCommandError?: string;
+}
+
+export interface EngineTick {
+  blackout: boolean;
+  grandMaster: number;
+  autoFadeEnabled: boolean;
+  autoFadeMs: number;
+  activeSceneId?: string;
+  activeOverlaySceneIds?: string[];
+  activeChaseId?: string;
+  chaseStepIndex: number;
+  chaseIntervalMs?: number;
+  activeCueId?: string;
+  activeFx?: FxConfig;
+  activeFxLayers?: FxConfig[];
+  timelinePlaying: boolean;
+  timelinePositionMs: number;
+  timelineDurationMs: number;
+  timecodeFps: TimecodeFps;
+  timecodeFormatted: string;
+  timeSource: TimeSource;
+  timelineScope: TimelineScope;
+  dirtyPatch: boolean;
+  dirtyStage: boolean;
+  dirtyTimeline: boolean;
+  groupLevels: Record<string, number>;
+  outputChannels: number[];
+  manualTargets: Record<string, number>;
+}
+
+export interface ConsoleTick {
+  engine: EngineTick;
+  activeDevice?: DeviceInfo;
+  deviceStatus: OutputStatus;
   remoteClientCount: number;
   lastCommandError?: string;
 }
@@ -348,10 +400,14 @@ export type EngineCommand =
       id: string;
       name: string;
       color_hint?: string | null;
+      color_hint_2?: string | null;
       fade_ms: number;
     }
   | { type: 'upsertScene'; scene: Scene }
   | { type: 'deleteScene'; scene_id: string }
+  | { type: 'upsertChase'; chase: Chase }
+  | { type: 'deleteChase'; chase_id: string }
+  | { type: 'clearDirty'; kind: string }
   | { type: 'startChase'; chase_id: string }
   | { type: 'stopChase' }
   | { type: 'setChaseInterval'; interval_ms: number }
@@ -386,6 +442,9 @@ export type EngineCommand =
   | { type: 'loadShow'; show: ShowFile }
   | { type: 'resetDefaultShow' }
   | { type: 'resetBlankShow' }
+  | { type: 'resetBlankTimeline' }
+  | { type: 'upsertRemotePage'; page: RemotePage }
+  | { type: 'deleteRemotePage'; page_id: string }
   | { type: 'refreshLanUrls' }
   | { type: 'rescanDevices' }
   | { type: 'switchDevice'; device_id: string };

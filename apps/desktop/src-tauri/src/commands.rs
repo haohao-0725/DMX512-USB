@@ -1,10 +1,22 @@
 use dmx_core::{
-    Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement, PatchFile,
-    PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
+    Chase, Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement,
+    PatchFile, PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
     TimelineFile, TimelineScope, UniverseId,
 };
 use dmx_driver_api::{DeviceInfo, OutputStatus};
 use serde::{Deserialize, Serialize};
+
+/// User-configured tablet remote fader tab persisted on the host computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePage {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group_ids: Vec<String>,
+    #[serde(default)]
+    pub fixture_ids: Vec<String>,
+}
 
 /// Unified command envelope accepted from both desktop UI and LAN tablet browsers.
 #[derive(Debug, Clone, Deserialize)]
@@ -57,6 +69,8 @@ pub enum EngineCommand {
         id: String,
         name: String,
         color_hint: Option<String>,
+        #[serde(default)]
+        color_hint_2: Option<String>,
         fade_ms: u64,
     },
     UpsertScene {
@@ -64,6 +78,15 @@ pub enum EngineCommand {
     },
     DeleteScene {
         scene_id: String,
+    },
+    UpsertChase {
+        chase: Chase,
+    },
+    DeleteChase {
+        chase_id: String,
+    },
+    ClearDirty {
+        kind: String,
     },
     StartChase {
         chase_id: String,
@@ -150,6 +173,13 @@ pub enum EngineCommand {
     },
     ResetDefaultShow,
     ResetBlankShow,
+    ResetBlankTimeline,
+    UpsertRemotePage {
+        page: RemotePage,
+    },
+    DeleteRemotePage {
+        page_id: String,
+    },
     RefreshLanUrls,
     RescanDevices,
     SwitchDevice {
@@ -157,7 +187,7 @@ pub enum EngineCommand {
     },
 }
 
-/// Complete state payload pushed to desktop and remote-web clients.
+/// Complete state payload pushed on connect, REST responses, and structural edits.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleSnapshot {
@@ -168,6 +198,50 @@ pub struct ConsoleSnapshot {
     pub target_fps: f32,
     pub server_port: u16,
     pub lan_urls: Vec<String>,
+    pub remote_client_count: usize,
+    pub remote_pages: Vec<RemotePage>,
+    pub last_command_error: Option<String>,
+}
+
+/// Compact runtime update pushed over WebSocket during playback/fading/scrubbing
+/// (omits bulky static `show.waveformPeaks`, `fixtureLibrary`, `patch`, and `stage`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineTick {
+    pub blackout: bool,
+    pub grand_master: u8,
+    pub auto_fade_enabled: bool,
+    pub auto_fade_ms: u64,
+    pub active_scene_id: Option<String>,
+    #[serde(default)]
+    pub active_overlay_scene_ids: Vec<String>,
+    pub active_chase_id: Option<String>,
+    pub chase_step_index: usize,
+    pub chase_interval_ms: Option<u64>,
+    pub active_cue_id: Option<String>,
+    pub active_fx: Option<dmx_core::FxConfig>,
+    pub active_fx_layers: Vec<dmx_core::FxConfig>,
+    pub timeline_playing: bool,
+    pub timeline_position_ms: u64,
+    pub timeline_duration_ms: u64,
+    pub timecode_fps: TimecodeFps,
+    pub timecode_formatted: String,
+    pub time_source: TimeSource,
+    pub timeline_scope: TimelineScope,
+    pub dirty_patch: bool,
+    pub dirty_stage: bool,
+    pub dirty_timeline: bool,
+    pub group_levels: std::collections::BTreeMap<String, u8>,
+    pub output_channels: Vec<u8>,
+    pub manual_targets: std::collections::BTreeMap<u16, u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleTick {
+    pub engine: EngineTick,
+    pub active_device: Option<DeviceInfo>,
+    pub device_status: OutputStatus,
     pub remote_client_count: usize,
     pub last_command_error: Option<String>,
 }
@@ -186,7 +260,8 @@ pub struct ProjectFileEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ServerMessage {
-    State { snapshot: ConsoleSnapshot },
+    State { snapshot: Box<ConsoleSnapshot> },
+    Tick { tick: Box<ConsoleTick> },
 }
 
 pub fn parse_address(raw: u16) -> Result<DmxAddress, String> {

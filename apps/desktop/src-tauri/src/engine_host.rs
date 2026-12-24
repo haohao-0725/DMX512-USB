@@ -1,9 +1,14 @@
-use crate::commands::{parse_address, parse_universe, ConsoleSnapshot, EngineCommand, ServerMessage};
+use crate::commands::{
+    parse_address, parse_universe, ConsoleSnapshot, ConsoleTick, EngineCommand, EngineTick,
+    RemotePage, ServerMessage,
+};
 use crate::server::discover_lan_urls;
 use dmx_core::{EngineState, PatchFile, ShowFile, StageLayout, TimelineFile, UNIVERSE_LEN};
 use dmx_driver_api::{DeviceInfo, DmxOutput, DmxOutputProvider, OutputState, OutputStatus};
 use dmx_driver_cyl_6602::{Cyl6602Output, Cyl6602Provider};
 use dmx_driver_simulator::{SimulatorOutput, SimulatorProvider};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -38,10 +43,61 @@ pub struct EngineHost {
     worker: Mutex<Option<JoinHandle<()>>>,
     ws_tx: broadcast::Sender<String>,
     remote_clients: Arc<AtomicUsize>,
+    remote_pages: Arc<Mutex<Vec<RemotePage>>>,
+    remote_pages_path: Mutex<Option<PathBuf>>,
     server_port: u16,
     lan_urls: Arc<Mutex<Vec<String>>>,
     /// Shared monotonic origin used by BOTH `execute()` and the 40 fps `tick()` loop.
     start_instant: Instant,
+}
+
+fn load_remote_pages_from_disk(path: &Path) -> Vec<RemotePage> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<RemotePage>>(&raw).unwrap_or_default()
+}
+
+fn save_remote_pages_to_disk(path: &Path, pages: &[RemotePage]) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(pages) {
+        if let Err(err) = fs::write(path, json) {
+            warn!(error = %err, path = %path.display(), "failed to persist remote pages");
+        }
+    }
+}
+
+fn build_engine_tick(eng: &EngineState) -> EngineTick {
+    let s = eng.snapshot();
+    EngineTick {
+        blackout: s.blackout,
+        grand_master: s.grand_master,
+        auto_fade_enabled: s.auto_fade_enabled,
+        auto_fade_ms: s.auto_fade_ms,
+        active_scene_id: s.active_scene_id,
+        active_overlay_scene_ids: s.active_overlay_scene_ids,
+        active_chase_id: s.active_chase_id,
+        chase_step_index: s.chase_step_index,
+        chase_interval_ms: s.chase_interval_ms,
+        active_cue_id: s.active_cue_id,
+        active_fx: s.active_fx,
+        active_fx_layers: s.active_fx_layers,
+        timeline_playing: s.timeline_playing,
+        timeline_position_ms: s.timeline_position_ms,
+        timeline_duration_ms: s.timeline_duration_ms,
+        timecode_fps: s.timecode_fps,
+        timecode_formatted: s.timecode_formatted,
+        time_source: s.time_source,
+        timeline_scope: s.timeline_scope,
+        dirty_patch: s.dirty_patch,
+        dirty_stage: s.dirty_stage,
+        dirty_timeline: s.dirty_timeline,
+        group_levels: s.group_levels,
+        output_channels: s.output_channels,
+        manual_targets: s.manual_targets,
+    }
 }
 
 fn scan_all_devices() -> (Vec<DeviceInfo>, Option<String>) {
@@ -129,6 +185,7 @@ impl EngineHost {
         let shutdown = Arc::new(AtomicBool::new(false));
         let (ws_tx, _) = broadcast::channel(64);
         let remote_clients = Arc::new(AtomicUsize::new(0));
+        let remote_pages = Arc::new(Mutex::new(Vec::new()));
         let lan_urls = Arc::new(Mutex::new(initial_lan_urls));
 
         let engine_ref = Arc::clone(&engine);
@@ -136,6 +193,7 @@ impl EngineHost {
         let shutdown_ref = Arc::clone(&shutdown);
         let ws_tx_ref = ws_tx.clone();
         let remote_ref = Arc::clone(&remote_clients);
+        let remote_pages_ref = Arc::clone(&remote_pages);
         let lan_urls_ref = Arc::clone(&lan_urls);
 
         let worker = thread::Builder::new()
@@ -283,27 +341,53 @@ impl EngineHost {
                     if (status_changed || frame_changed || timeline_changed)
                         && last_broadcast.elapsed() >= WS_THROTTLE
                     {
-                        let eng_snap = {
-                            let eng = engine_ref.lock().expect("engine lock poisoned");
-                            eng.snapshot()
-                        };
                         let st = output_ref.lock().expect("output state lock poisoned").clone();
-                        let urls = lan_urls_ref.lock().expect("lan_urls lock poisoned").clone();
-                        let snap = ConsoleSnapshot {
-                            engine: eng_snap,
-                            active_device: st.active_device,
-                            available_devices: st.available_devices,
-                            device_status: st.device_status,
-                            target_fps: st.target_fps,
-                            server_port,
-                            lan_urls: urls,
-                            remote_client_count: remote_ref.load(Ordering::Relaxed),
-                            last_command_error: st.last_hardware_error.clone(),
-                        };
-                        if let Ok(json) =
-                            serde_json::to_string(&ServerMessage::State { snapshot: snap })
-                        {
-                            let _ = ws_tx_ref.send(json);
+                        if status_changed {
+                            // Full snapshot when hardware/LAN status changes so device lists stay fresh.
+                            let eng_snap = {
+                                let eng = engine_ref.lock().expect("engine lock poisoned");
+                                eng.snapshot()
+                            };
+                            let urls = lan_urls_ref.lock().expect("lan_urls lock poisoned").clone();
+                            let pages = remote_pages_ref
+                                .lock()
+                                .expect("remote_pages lock poisoned")
+                                .clone();
+                            let snap = ConsoleSnapshot {
+                                engine: eng_snap,
+                                active_device: st.active_device,
+                                available_devices: st.available_devices,
+                                device_status: st.device_status,
+                                target_fps: st.target_fps,
+                                server_port,
+                                lan_urls: urls,
+                                remote_client_count: remote_ref.load(Ordering::Relaxed),
+                                remote_pages: pages,
+                                last_command_error: st.last_hardware_error.clone(),
+                            };
+                            if let Ok(json) = serde_json::to_string(&ServerMessage::State {
+                                snapshot: Box::new(snap),
+                            }) {
+                                let _ = ws_tx_ref.send(json);
+                            }
+                        } else {
+                            // Compact tick omits waveformPeaks/library/patch/stage (~95% smaller payload).
+                            let eng_tick = {
+                                let eng = engine_ref.lock().expect("engine lock poisoned");
+                                build_engine_tick(&eng)
+                            };
+                            let tick = ConsoleTick {
+                                engine: eng_tick,
+                                active_device: st.active_device,
+                                device_status: st.device_status,
+                                remote_client_count: remote_ref.load(Ordering::Relaxed),
+                                last_command_error: st.last_hardware_error.clone(),
+                            };
+                            if let Ok(json) = serde_json::to_string(&ServerMessage::Tick {
+                                tick: Box::new(tick),
+                            }) {
+                                let _ = ws_tx_ref.send(json);
+                            }
                         }
                         last_broadcast = Instant::now();
                     }
@@ -328,10 +412,26 @@ impl EngineHost {
             worker: Mutex::new(Some(worker)),
             ws_tx,
             remote_clients,
+            remote_pages,
+            remote_pages_path: Mutex::new(None),
             server_port,
             lan_urls,
             start_instant,
         }
+    }
+
+    /// Attaches a host disk path for persisting tablet custom fader tabs and loads any existing file.
+    pub fn attach_remote_pages_path(&self, path: PathBuf) {
+        let loaded = load_remote_pages_from_disk(&path);
+        *self
+            .remote_pages
+            .lock()
+            .expect("remote_pages lock poisoned") = loaded;
+        *self
+            .remote_pages_path
+            .lock()
+            .expect("remote_pages_path lock poisoned") = Some(path);
+        self.broadcast_state();
     }
 
     fn now_ms(&self) -> u64 {
@@ -367,6 +467,11 @@ impl EngineHost {
             .expect("output state lock poisoned")
             .clone();
         let urls = self.lan_urls.lock().expect("lan_urls lock poisoned").clone();
+        let pages = self
+            .remote_pages
+            .lock()
+            .expect("remote_pages lock poisoned")
+            .clone();
         ConsoleSnapshot {
             engine: eng_snap,
             active_device: st.active_device,
@@ -376,13 +481,40 @@ impl EngineHost {
             server_port: self.server_port,
             lan_urls: urls,
             remote_client_count: self.remote_clients.load(Ordering::Relaxed),
+            remote_pages: pages,
             last_command_error: last_command_error.or(st.last_hardware_error),
+        }
+    }
+
+    pub fn broadcast_tick(&self) {
+        let eng_tick = {
+            let eng = self.engine.lock().expect("engine lock poisoned");
+            build_engine_tick(&eng)
+        };
+        let st = self
+            .output_state
+            .lock()
+            .expect("output state lock poisoned")
+            .clone();
+        let tick = ConsoleTick {
+            engine: eng_tick,
+            active_device: st.active_device,
+            device_status: st.device_status,
+            remote_client_count: self.remote_clients.load(Ordering::Relaxed),
+            last_command_error: st.last_hardware_error,
+        };
+        if let Ok(json) = serde_json::to_string(&ServerMessage::Tick {
+            tick: Box::new(tick),
+        }) {
+            let _ = self.ws_tx.send(json);
         }
     }
 
     pub fn broadcast_state(&self) {
         let snap = self.snapshot(None);
-        if let Ok(json) = serde_json::to_string(&ServerMessage::State { snapshot: snap }) {
+        if let Ok(json) = serde_json::to_string(&ServerMessage::State {
+            snapshot: Box::new(snap),
+        }) {
             let _ = self.ws_tx.send(json);
         }
     }
@@ -467,9 +599,90 @@ impl EngineHost {
     }
 
     pub fn execute(&self, cmd: EngineCommand) -> Result<ConsoleSnapshot, String> {
+        self.execute_inner(cmd, true)
+            .map(|snap| snap.expect("snapshot requested"))
+    }
+
+    /// Executes a command from WebSocket without cloning the full `ShowFile` on high-frequency ticks.
+    pub fn execute_no_snapshot(&self, cmd: EngineCommand) -> Result<(), String> {
+        self.execute_inner(cmd, false).map(|_| ())
+    }
+
+    fn execute_inner(
+        &self,
+        cmd: EngineCommand,
+        return_snapshot: bool,
+    ) -> Result<Option<ConsoleSnapshot>, String> {
         let now_ms = self.now_ms();
+        let is_tick_only = matches!(
+            &cmd,
+            EngineCommand::SetBlackout { .. }
+                | EngineCommand::SetGrandMaster { .. }
+                | EngineCommand::SetAutoFade { .. }
+                | EngineCommand::SetRawChannel { .. }
+                | EngineCommand::ClearRawOverride { .. }
+                | EngineCommand::ClearProgrammer
+                | EngineCommand::ReleasePlayback
+                | EngineCommand::SetFixtureChannel { .. }
+                | EngineCommand::SetFixturesChannel { .. }
+                | EngineCommand::SetGroupLevel { .. }
+                | EngineCommand::RecallScene { .. }
+                | EngineCommand::StartChase { .. }
+                | EngineCommand::StopChase
+                | EngineCommand::SetChaseInterval { .. }
+                | EngineCommand::CueGo
+                | EngineCommand::CueBack
+                | EngineCommand::JumpCue { .. }
+                | EngineCommand::TimelinePlay
+                | EngineCommand::TimelinePause
+                | EngineCommand::TimelineStop
+                | EngineCommand::TimelineSeek { .. }
+        );
 
         match cmd {
+            EngineCommand::UpsertRemotePage { page } => {
+                if page.id.trim().is_empty() || page.name.trim().is_empty() {
+                    return Err("分頁名稱不可空白".to_string());
+                }
+                let snapshot_pages = {
+                    let mut pages = self
+                        .remote_pages
+                        .lock()
+                        .expect("remote_pages lock poisoned");
+                    if let Some(existing) = pages.iter_mut().find(|p| p.id == page.id) {
+                        *existing = page;
+                    } else {
+                        pages.push(page);
+                    }
+                    pages.clone()
+                };
+                if let Some(path) = self
+                    .remote_pages_path
+                    .lock()
+                    .expect("remote_pages_path lock poisoned")
+                    .clone()
+                {
+                    save_remote_pages_to_disk(&path, &snapshot_pages);
+                }
+            }
+            EngineCommand::DeleteRemotePage { page_id } => {
+                let snapshot_pages = {
+                    let mut pages = self
+                        .remote_pages
+                        .lock()
+                        .expect("remote_pages lock poisoned");
+                    pages.retain(|p| p.id != page_id);
+                    pages.clone()
+                };
+                if let Some(path) = self
+                    .remote_pages_path
+                    .lock()
+                    .expect("remote_pages_path lock poisoned")
+                    .clone()
+                {
+                    save_remote_pages_to_disk(&path, &snapshot_pages);
+                }
+            }
             EngineCommand::RefreshLanUrls => {
                 let fresh = discover_lan_urls(self.server_port);
                 *self.lan_urls.lock().expect("lan_urls lock poisoned") = fresh;
@@ -534,9 +747,10 @@ impl EngineHost {
                         id,
                         name,
                         color_hint,
+                        color_hint_2,
                         fade_ms,
                     } => {
-                        eng.capture_scene(id, name, color_hint, fade_ms)
+                        eng.capture_scene(id, name, color_hint, color_hint_2, fade_ms)
                             .map_err(|e| e.to_string())?;
                     }
                     EngineCommand::UpsertScene { scene } => {
@@ -544,6 +758,15 @@ impl EngineHost {
                     }
                     EngineCommand::DeleteScene { scene_id } => {
                         eng.delete_scene(&scene_id).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::UpsertChase { chase } => {
+                        eng.upsert_chase(chase).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::DeleteChase { chase_id } => {
+                        eng.delete_chase(&chase_id).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::ClearDirty { kind } => {
+                        eng.clear_dirty(&kind);
                     }
                     EngineCommand::StartChase { chase_id } => {
                         eng.start_chase(&chase_id, now_ms)
@@ -635,20 +858,34 @@ impl EngineHost {
                         eng.set_show(ShowFile::blank_show())
                             .map_err(|e| e.to_string())?;
                     }
-                    EngineCommand::RefreshLanUrls
+                    EngineCommand::ResetBlankTimeline => {
+                        eng.reset_blank_timeline();
+                    }
+                    EngineCommand::UpsertRemotePage { .. }
+                    | EngineCommand::DeleteRemotePage { .. }
+                    | EngineCommand::RefreshLanUrls
                     | EngineCommand::RescanDevices
                     | EngineCommand::SwitchDevice { .. } => unreachable!(),
                 }
             }
         }
 
-        let snap = self.snapshot(None);
-        if let Ok(json) = serde_json::to_string(&ServerMessage::State {
-            snapshot: snap.clone(),
-        }) {
-            let _ = self.ws_tx.send(json);
+        if is_tick_only {
+            self.broadcast_tick();
+            if return_snapshot {
+                Ok(Some(self.snapshot(None)))
+            } else {
+                Ok(None)
+            }
+        } else {
+            let snap = self.snapshot(None);
+            if let Ok(json) = serde_json::to_string(&ServerMessage::State {
+                snapshot: Box::new(snap.clone()),
+            }) {
+                let _ = self.ws_tx.send(json);
+            }
+            Ok(if return_snapshot { Some(snap) } else { None })
         }
-        Ok(snap)
     }
 
     pub fn shutdown(&self) {

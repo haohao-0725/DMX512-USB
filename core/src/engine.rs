@@ -4,7 +4,7 @@ use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 use crate::files::{PatchFile, TimelineFile};
 use crate::fixture::{ChannelRole, FixtureDefinition};
 use crate::merger::{Fade, MergeLayer, MergeMode, Merger};
-use crate::show::{FixtureGroup, PatchedFixture, Scene, SceneValue, ShowFile};
+use crate::show::{Chase, FixtureGroup, PatchedFixture, Scene, SceneKind, SceneValue, ShowFile};
 use crate::stage::{FixturePlacement, StageLayout, StageSupport};
 use crate::timeline::{
     evaluate_fx_layers, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps, TimelineScope,
@@ -22,6 +22,8 @@ pub struct EngineSnapshot {
     pub auto_fade_enabled: bool,
     pub auto_fade_ms: u64,
     pub active_scene_id: Option<String>,
+    #[serde(default)]
+    pub active_overlay_scene_ids: Vec<String>,
     pub active_chase_id: Option<String>,
     pub chase_step_index: usize,
     pub chase_interval_ms: Option<u64>,
@@ -35,6 +37,9 @@ pub struct EngineSnapshot {
     pub timecode_formatted: String,
     pub time_source: TimeSource,
     pub timeline_scope: TimelineScope,
+    pub dirty_patch: bool,
+    pub dirty_stage: bool,
+    pub dirty_timeline: bool,
     pub group_levels: BTreeMap<String, u8>,
     pub output_channels: Vec<u8>,
     pub manual_targets: BTreeMap<u16, u8>,
@@ -59,6 +64,7 @@ pub struct EngineState {
     merger: Merger,
     playback: MergeLayer,
     fx_layer: MergeLayer,
+    overlay: MergeLayer,
     programmer: MergeLayer,
     programmer_targets: [Option<u8>; UNIVERSE_LEN],
     programmer_actual: [Option<f32>; UNIVERSE_LEN],
@@ -68,6 +74,7 @@ pub struct EngineState {
     last_tick_ms: Option<u64>,
     group_levels: BTreeMap<String, u8>,
     active_scene_id: Option<String>,
+    active_overlay_scene_ids: Vec<String>,
     active_chase_id: Option<String>,
     chase_step_index: usize,
     chase_last_step_ms: u64,
@@ -75,12 +82,17 @@ pub struct EngineState {
     active_fades: BTreeMap<u16, Fade>,
     active_cue_id: Option<String>,
     active_fx_layers: Option<(Vec<FxConfig>, u64)>,
+    fx_fade_prev: [Option<u8>; UNIVERSE_LEN],
+    fx_fade_window: Option<(u64, u64)>,
     pending_cue: Option<PendingCue>,
     timeline_playing: bool,
     timeline_position_ms: u64,
     timeline_last_wall_ms: Option<u64>,
     time_source: TimeSource,
     timeline_scope: TimelineScope,
+    dirty_patch: bool,
+    dirty_stage: bool,
+    dirty_timeline: bool,
     current_frame: Universe,
 }
 
@@ -96,6 +108,7 @@ impl EngineState {
             merger: Merger::new(),
             playback: MergeLayer::new("playback", 10),
             fx_layer: MergeLayer::new("fx", 20),
+            overlay: MergeLayer::new("overlay", 40),
             programmer: MergeLayer::new("programmer", 50),
             programmer_targets: [None; UNIVERSE_LEN],
             programmer_actual: [None; UNIVERSE_LEN],
@@ -105,6 +118,7 @@ impl EngineState {
             last_tick_ms: None,
             group_levels: BTreeMap::new(),
             active_scene_id: None,
+            active_overlay_scene_ids: Vec::new(),
             active_chase_id: None,
             chase_step_index: 0,
             chase_last_step_ms: 0,
@@ -112,12 +126,17 @@ impl EngineState {
             active_fades: BTreeMap::new(),
             active_cue_id: None,
             active_fx_layers: None,
+            fx_fade_prev: [None; UNIVERSE_LEN],
+            fx_fade_window: None,
             pending_cue: None,
             timeline_playing: false,
             timeline_position_ms: 0,
             timeline_last_wall_ms: None,
             time_source: TimeSource::Internal,
             timeline_scope: TimelineScope::default(),
+            dirty_patch: false,
+            dirty_stage: false,
+            dirty_timeline: false,
             current_frame: Universe::blackout(),
         };
         state.rebuild_merger_rules();
@@ -149,6 +168,9 @@ impl EngineState {
         self.timeline_playing = false;
         self.timeline_position_ms = 0;
         self.timeline_last_wall_ms = None;
+        self.dirty_patch = false;
+        self.dirty_stage = false;
+        self.dirty_timeline = false;
         self.rebuild_merger_rules();
         self.reset_group_levels();
         self.recompute_frame();
@@ -174,6 +196,7 @@ impl EngineState {
         }
         self.release_playback();
         self.clear_programmer();
+        self.dirty_patch = false;
         self.rebuild_merger_rules();
         self.reset_group_levels();
         self.recompute_frame();
@@ -188,6 +211,7 @@ impl EngineState {
         stage.validate()?;
         self.stage = stage.clone();
         self.show.stage = Some(stage);
+        self.dirty_stage = false;
         Ok(())
     }
 
@@ -214,9 +238,26 @@ impl EngineState {
         self.show.audio_file_path = file.audio_file_path;
         self.show.waveform_peaks = file.waveform_peaks;
         self.timeline_scope = file.scope;
+        self.dirty_timeline = false;
         self.show.sort_cues();
         self.recompute_frame();
         Ok(())
+    }
+
+    /// Resets only the timeline section (cues, waveform, audio link, scope) while preserving patch & stage.
+    pub fn reset_blank_timeline(&mut self) {
+        self.release_playback();
+        self.timeline_playing = false;
+        self.timeline_position_ms = 0;
+        self.timeline_last_wall_ms = None;
+        self.show.cues.clear();
+        self.show.timeline_duration_ms = 60_000;
+        self.show.audio_file_name = None;
+        self.show.audio_file_path = None;
+        self.show.waveform_peaks.clear();
+        self.timeline_scope = TimelineScope::default();
+        self.dirty_timeline = false;
+        self.recompute_frame();
     }
 
     fn fixture_in_scope(&self, fixture_id: &str) -> bool {
@@ -264,8 +305,22 @@ impl EngineState {
         }
     }
 
+    pub fn clear_dirty(&mut self, kind: &str) {
+        match kind {
+            "patch" => self.dirty_patch = false,
+            "stage" => self.dirty_stage = false,
+            "timeline" => self.dirty_timeline = false,
+            _ => {
+                self.dirty_patch = false;
+                self.dirty_stage = false;
+                self.dirty_timeline = false;
+            }
+        }
+    }
+
     pub fn set_timeline_scope(&mut self, scope: TimelineScope) {
         self.timeline_scope = scope;
+        self.dirty_timeline = true;
         self.clear_layer_outside_scope();
         self.recompute_frame();
     }
@@ -276,12 +331,12 @@ impl EngineState {
         audio_file_path: Option<String>,
         waveform_peaks: Vec<f32>,
     ) {
-        // Clamp and cap embedded peaks so timeline JSON remains compact and fast to broadcast.
+        // Clamp and cap embedded peaks so timeline JSON stays compact while showing crisp drum transients.
         self.show.audio_file_name = audio_file_name;
         self.show.audio_file_path = audio_file_path;
         self.show.waveform_peaks = waveform_peaks
             .into_iter()
-            .take(600)
+            .take(2_000)
             .map(|v| {
                 if v.is_finite() {
                     (v.clamp(0.0, 1.0) * 1000.0).round() / 1000.0
@@ -290,6 +345,7 @@ impl EngineState {
                 }
             })
             .collect();
+        self.dirty_timeline = true;
     }
 
     // ---- Stage Layout Mutations ----
@@ -301,21 +357,25 @@ impl EngineState {
         };
         self.stage = next.clone();
         self.show.stage = Some(next);
+        self.dirty_stage = true;
     }
 
     pub fn upsert_stage_support(&mut self, support: StageSupport) {
         self.stage.upsert_support(support);
         self.show.stage = Some(self.stage.clone());
+        self.dirty_stage = true;
     }
 
     pub fn delete_stage_support(&mut self, support_id: &str) {
         self.stage.delete_support(support_id);
         self.show.stage = Some(self.stage.clone());
+        self.dirty_stage = true;
     }
 
     pub fn upsert_fixture_placement(&mut self, placement: FixturePlacement) {
         self.stage.upsert_placement(placement);
         self.show.stage = Some(self.stage.clone());
+        self.dirty_stage = true;
     }
 
     fn reset_group_levels(&mut self) {
@@ -501,18 +561,40 @@ impl EngineState {
         self.recompute_frame();
     }
 
-    /// Releases all active scenes, chases, fades, pending cues, and dynamic FX.
+    /// Releases all active scenes, overlays, chases, fades, pending cues, and dynamic FX.
     pub fn release_playback(&mut self) {
         self.playback.clear();
         self.fx_layer.clear();
+        self.overlay.clear();
         self.active_fades.clear();
         self.active_scene_id = None;
+        self.active_overlay_scene_ids.clear();
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
         self.active_fx_layers = None;
+        self.fx_fade_window = None;
+        self.fx_fade_prev = [None; UNIVERSE_LEN];
         self.pending_cue = None;
         self.active_cue_id = None;
         self.recompute_frame();
+    }
+
+    fn rebuild_overlay_layer(&mut self) {
+        self.overlay.clear();
+        let active_ids = self.active_overlay_scene_ids.clone();
+        for sid in active_ids {
+            if let Some(scene) = self.show.find_scene(&sid) {
+                for sv in &scene.values {
+                    if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
+                        if let Ok(addr) = patched.channel_address(sv.channel_offset) {
+                            self.overlay.set(addr, sv.value);
+                        }
+                    }
+                }
+                for rv in &scene.raw_values {
+                    self.overlay.set(rv.address, rv.value);
+                }
+            }
+        }
     }
 
     // ---- Custom Groups & Scenes CRUD ----
@@ -521,24 +603,61 @@ impl EngineState {
         let id = group.id.clone();
         self.show.upsert_group(group)?;
         self.group_levels.entry(id).or_insert(0);
+        self.dirty_patch = true;
         Ok(())
     }
 
     pub fn delete_group(&mut self, group_id: &str) -> Result<(), CoreError> {
         self.show.delete_group(group_id)?;
         self.group_levels.remove(group_id);
+        self.dirty_patch = true;
         Ok(())
     }
 
     pub fn upsert_scene(&mut self, scene: Scene) -> Result<(), CoreError> {
-        self.show.upsert_scene(scene)
+        let sid = scene.id.clone();
+        let is_overlay = scene.kind == SceneKind::Overlay;
+        self.show.upsert_scene(scene)?;
+        if is_overlay && self.active_overlay_scene_ids.iter().any(|x| x == &sid) {
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        } else if !is_overlay {
+            self.active_overlay_scene_ids.retain(|x| x != &sid);
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        }
+        self.dirty_patch = true;
+        Ok(())
     }
 
     pub fn delete_scene(&mut self, scene_id: &str) -> Result<(), CoreError> {
         if self.active_scene_id.as_deref() == Some(scene_id) {
             self.active_scene_id = None;
         }
-        self.show.delete_scene(scene_id)
+        let had_overlay = self.active_overlay_scene_ids.iter().any(|x| x == scene_id);
+        self.active_overlay_scene_ids.retain(|x| x != scene_id);
+        self.show.delete_scene(scene_id)?;
+        if had_overlay {
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        }
+        self.dirty_patch = true;
+        Ok(())
+    }
+
+    pub fn upsert_chase(&mut self, chase: Chase) -> Result<(), CoreError> {
+        self.show.upsert_chase(chase)?;
+        self.dirty_patch = true;
+        Ok(())
+    }
+
+    pub fn delete_chase(&mut self, chase_id: &str) -> Result<(), CoreError> {
+        if self.active_chase_id.as_deref() == Some(chase_id) {
+            self.active_chase_id = None;
+        }
+        self.show.delete_chase(chase_id)?;
+        self.dirty_patch = true;
+        Ok(())
     }
 
     /// Captures the live DMX output of every patched fixture into a new or existing Scene.
@@ -547,6 +666,7 @@ impl EngineState {
         id: String,
         name: String,
         color_hint: Option<String>,
+        color_hint_2: Option<String>,
         fade_ms: u64,
     ) -> Result<Scene, CoreError> {
         let mut values = Vec::new();
@@ -570,12 +690,15 @@ impl EngineState {
         let scene = Scene {
             id,
             name,
+            kind: SceneKind::Full,
             color_hint,
+            color_hint_2,
             fade_ms,
             values,
             raw_values: Vec::new(),
         };
         self.show.upsert_scene(scene.clone())?;
+        self.dirty_patch = true;
         Ok(scene)
     }
 
@@ -590,17 +713,47 @@ impl EngineState {
             .find_scene(scene_id)
             .ok_or_else(|| CoreError::SceneNotFound(scene_id.to_string()))?
             .clone();
+
+        // Partial/overlay scenes toggle on/off independently and only override their explicit channels.
+        if scene.kind == SceneKind::Overlay {
+            if let Some(pos) = self.active_overlay_scene_ids.iter().position(|id| id == &scene.id) {
+                self.active_overlay_scene_ids.remove(pos);
+            } else {
+                // Yield manual programmer overrides only on channels touched by this overlay.
+                for sv in &scene.values {
+                    if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
+                        if let Ok(addr) = patched.channel_address(sv.channel_offset) {
+                            self.programmer.clear_channel(addr);
+                            self.programmer_targets[addr.index()] = None;
+                            self.programmer_actual[addr.index()] = None;
+                        }
+                    }
+                }
+                for rv in &scene.raw_values {
+                    self.programmer.clear_channel(rv.address);
+                    self.programmer_targets[rv.address.index()] = None;
+                    self.programmer_actual[rv.address.index()] = None;
+                }
+                self.active_overlay_scene_ids.push(scene.id);
+            }
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+            return Ok(());
+        }
+
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
         self.active_fx_layers = None;
+        self.fx_fade_window = None;
         self.fx_layer.clear();
         self.pending_cue = None;
 
-        // If this is a zero/blackout scene (`all-off` or empty values), clear BOTH playback and programmer
+        // If this is a zero/blackout scene (`all-off` or empty values), clear playback, overlays, and programmer
         // so wash lights, pars, and moving heads all truly return to 0.
         if scene.id == "all-off" || (scene.values.is_empty() && scene.raw_values.is_empty()) {
             self.clear_programmer();
             self.playback.clear();
+            self.overlay.clear();
+            self.active_overlay_scene_ids.clear();
             self.active_fades.clear();
             self.active_scene_id = Some(scene.id);
             self.recompute_frame();
@@ -710,7 +863,6 @@ impl EngineState {
         self.active_chase_id = Some(chase.id);
         self.chase_step_index = 0;
         self.chase_last_step_ms = now_ms;
-        self.chase_interval_override_ms = None;
         self.apply_scene(&first_scene, now_ms, chase.fade_ms, self.active_cue_id.is_some());
         self.active_scene_id = Some(first_scene_id);
         Ok(())
@@ -718,7 +870,6 @@ impl EngineState {
 
     pub fn stop_chase(&mut self) {
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
     }
 
     pub fn set_chase_interval(&mut self, interval_ms: u64) {
@@ -728,18 +879,24 @@ impl EngineState {
     // ---- Cue List & Timeline ----
 
     pub fn upsert_cue(&mut self, cue: Cue) -> Result<(), CoreError> {
-        self.show.upsert_cue(cue)
+        self.show.upsert_cue(cue)?;
+        self.dirty_timeline = true;
+        Ok(())
     }
 
     pub fn delete_cue(&mut self, cue_id: &str) -> Result<(), CoreError> {
         if self.active_cue_id.as_deref() == Some(cue_id) {
             self.active_cue_id = None;
         }
-        self.show.delete_cue(cue_id)
+        self.show.delete_cue(cue_id)?;
+        self.show.sort_cues();
+        self.dirty_timeline = true;
+        Ok(())
     }
 
     pub fn set_timecode_fps(&mut self, fps: TimecodeFps) {
         self.show.timecode_fps = fps;
+        self.dirty_timeline = true;
     }
 
     pub fn set_timeline_duration(&mut self, duration_ms: u64) {
@@ -747,6 +904,7 @@ impl EngineState {
         if self.timeline_position_ms > self.show.timeline_duration_ms {
             self.timeline_position_ms = self.show.timeline_duration_ms;
         }
+        self.dirty_timeline = true;
     }
 
     pub fn set_time_source(&mut self, source: TimeSource) {
@@ -762,15 +920,16 @@ impl EngineState {
         fx_layers: Vec<FxConfig>,
         now_ms: u64,
     ) -> Result<(), CoreError> {
+        let prev_fx_snapshot = self.fx_layer.values;
         self.active_cue_id = Some(cue_id);
         // Yield any stale manual programmer overrides inside the timeline scope so cues take clean control.
         self.clear_programmer_in_scope();
         if let Some(cid) = chase_id {
+            self.fx_fade_window = None;
             return self.start_chase(&cid, now_ms);
         }
 
         self.active_chase_id = None;
-        self.chase_interval_override_ms = None;
 
         if let Some(scene) = self.show.find_scene(&scene_id).cloned() {
             self.apply_scene(&scene, now_ms, fade_ms, true);
@@ -787,14 +946,57 @@ impl EngineState {
                 &mut self.fx_layer,
             );
             self.active_fx_layers = Some((fx_layers, now_ms));
+            if fade_ms > 0 {
+                // Capture current FX values (or 0 if previously inactive) so Cue fadeMs smoothly fades FX in/across!
+                self.fx_fade_prev = prev_fx_snapshot;
+                self.fx_fade_window = Some((now_ms, fade_ms));
+                self.apply_fx_fade_blend(now_ms);
+            } else {
+                self.fx_fade_window = None;
+            }
             self.clear_layer_outside_scope();
             self.recompute_frame();
         } else {
             self.active_fx_layers = None;
+            self.fx_fade_window = None;
             self.fx_layer.clear();
             self.recompute_frame();
         }
         Ok(())
+    }
+
+    fn apply_fx_fade_blend(&mut self, now_ms: u64) {
+        let Some((start_ms, fade_ms)) = self.fx_fade_window else {
+            return;
+        };
+        if fade_ms == 0 {
+            self.fx_fade_window = None;
+            return;
+        }
+        let elapsed = now_ms.saturating_sub(start_ms);
+        let t = (elapsed as f32 / fade_ms as f32).clamp(0.0, 1.0);
+        for index in 0..UNIVERSE_LEN {
+            let target = self.fx_layer.values[index];
+            let prev = self.fx_fade_prev[index];
+            match (prev, target) {
+                (Some(p), Some(tgt)) => {
+                    let v = (p as f32 + (tgt as f32 - p as f32) * t).round().clamp(0.0, 255.0) as u8;
+                    self.fx_layer.values[index] = Some(v);
+                }
+                (None, Some(tgt)) => {
+                    let v = (tgt as f32 * t).round().clamp(0.0, 255.0) as u8;
+                    self.fx_layer.values[index] = Some(v);
+                }
+                (Some(p), None) if t < 1.0 => {
+                    let v = (p as f32 * (1.0 - t)).round().clamp(0.0, 255.0) as u8;
+                    self.fx_layer.values[index] = Some(v);
+                }
+                _ => {}
+            }
+        }
+        if t >= 1.0 {
+            self.fx_fade_window = None;
+        }
     }
 
     fn trigger_cue(&mut self, cue: &Cue, now_ms: u64) -> Result<(), CoreError> {
@@ -907,16 +1109,19 @@ impl EngineState {
             .map(|(_, c)| c.clone());
 
         if let Some(cue) = latest {
-            let layers = cue.resolved_fx_layers();
-            let _ = self.activate_cue_content(
-                cue.id,
-                cue.scene_id,
-                0,
-                cue.chase_id,
-                layers,
-                now_ms,
-            );
-        } else {
+            // Avoid resetting FX phase or thrashing playback when scrubbing inside the same active cue.
+            if self.active_cue_id.as_deref() != Some(&cue.id) {
+                let layers = cue.resolved_fx_layers();
+                let _ = self.activate_cue_content(
+                    cue.id,
+                    cue.scene_id,
+                    0,
+                    cue.chase_id,
+                    layers,
+                    now_ms,
+                );
+            }
+        } else if self.active_cue_id.is_some() {
             self.release_playback();
         }
     }
@@ -925,13 +1130,16 @@ impl EngineState {
 
     pub fn upsert_fixture_def(&mut self, def: FixtureDefinition) -> Result<(), CoreError> {
         self.show.upsert_fixture_def(def)?;
+        self.dirty_patch = true;
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
     }
 
     pub fn delete_fixture_def(&mut self, fixture_id: &str) -> Result<(), CoreError> {
-        self.show.delete_fixture_def(fixture_id)
+        self.show.delete_fixture_def(fixture_id)?;
+        self.dirty_patch = true;
+        Ok(())
     }
 
     pub fn add_patch(&mut self, item: PatchedFixture) -> Result<(), CoreError> {
@@ -939,6 +1147,7 @@ impl EngineState {
         self.show.add_patch(item)?;
         self.stage.ensure_placement(&id);
         self.show.stage = Some(self.stage.clone());
+        self.dirty_patch = true;
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
@@ -948,6 +1157,7 @@ impl EngineState {
         self.show.remove_patch(id)?;
         self.stage.placements.retain(|p| p.fixture_id != id);
         self.show.stage = Some(self.stage.clone());
+        self.dirty_patch = true;
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
@@ -960,6 +1170,7 @@ impl EngineState {
         address: DmxAddress,
     ) -> Result<(), CoreError> {
         self.show.update_patch_address(id, universe, address)?;
+        self.dirty_patch = true;
         self.rebuild_merger_rules();
         self.recompute_frame();
         Ok(())
@@ -1048,7 +1259,7 @@ impl EngineState {
             }
         }
 
-        // 4. Multi-layer parametric FX evaluation
+        // 4. Multi-layer parametric FX evaluation (with Cue fadeMs crossfade/fade-in support)
         if let Some((fx_layers, start_ms)) = self.active_fx_layers.as_ref() {
             let elapsed = now_ms.saturating_sub(*start_ms);
             self.fx_layer.clear();
@@ -1059,6 +1270,7 @@ impl EngineState {
                 &self.show.fixture_library,
                 &mut self.fx_layer,
             );
+            self.apply_fx_fade_blend(now_ms);
             self.clear_layer_outside_scope();
             dirty = true;
         }
@@ -1120,16 +1332,17 @@ impl EngineState {
     }
 
     fn recompute_frame(&mut self) {
-        // Explicit programmer controls always override playback/FX so pulling a fader *down* works immediately.
+        // Explicit programmer controls win overall; overlay scenes override playback/FX on only their listed channels.
         self.current_frame = self
             .merger
-            .merge_with_programmer(&[&self.playback, &self.fx_layer], &self.programmer);
+            .merge_with_programmer(&[&self.playback, &self.fx_layer, &self.overlay], &self.programmer);
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
-        let chase_interval_ms = self.active_chase_id.as_ref().and_then(|cid| {
-            self.chase_interval_override_ms
-                .or_else(|| self.show.find_chase(cid).map(|c| c.interval_ms))
+        let chase_interval_ms = self.chase_interval_override_ms.or_else(|| {
+            self.active_chase_id
+                .as_ref()
+                .and_then(|cid| self.show.find_chase(cid).map(|c| c.interval_ms))
         });
         let mut manual_targets = BTreeMap::new();
         for (index, val) in self.programmer_targets.iter().enumerate() {
@@ -1143,6 +1356,7 @@ impl EngineState {
             auto_fade_enabled: self.auto_fade_enabled,
             auto_fade_ms: self.auto_fade_ms,
             active_scene_id: self.active_scene_id.clone(),
+            active_overlay_scene_ids: self.active_overlay_scene_ids.clone(),
             active_chase_id: self.active_chase_id.clone(),
             chase_step_index: self.chase_step_index,
             chase_interval_ms,
@@ -1162,6 +1376,9 @@ impl EngineState {
             timecode_formatted: format_timecode(self.timeline_position_ms, self.show.timecode_fps),
             time_source: self.time_source,
             timeline_scope: self.timeline_scope.clone(),
+            dirty_patch: self.dirty_patch,
+            dirty_stage: self.dirty_stage,
+            dirty_timeline: self.dirty_timeline,
             group_levels: self.group_levels.clone(),
             output_channels: self.current_frame.as_bytes().to_vec(),
             manual_targets,
@@ -1215,7 +1432,13 @@ mod tests {
         assert_eq!(engine.current_frame().get(DmxAddress::new(26).unwrap()), 200);
 
         let scene = engine
-            .capture_scene("cap-1".to_string(), "我的紅光".to_string(), Some("#e04848".to_string()), 0)
+            .capture_scene(
+                "cap-1".to_string(),
+                "我的紅光".to_string(),
+                Some("#e04848".to_string()),
+                Some("#3b7ddd".to_string()),
+                0,
+            )
             .unwrap();
         assert!(scene.values.iter().any(|v| v.fixture_id == "par-1" && v.channel_offset == 2 && v.value == 200));
     }
@@ -1238,6 +1461,21 @@ mod tests {
         clock.advance_ms(800);
         engine.tick(clock.now_ms());
         assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
+    }
+
+    #[test]
+    fn global_chase_interval_persists_before_starting_chase() {
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        engine.set_chase_interval(350);
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
+        engine.start_chase("chase-rgbw", clock.now_ms()).unwrap();
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
+        clock.advance_ms(350);
+        engine.tick(clock.now_ms());
+        assert_eq!(engine.current_frame().get(DmxAddress::new(19).unwrap()), 255);
+        engine.stop_chase();
+        assert_eq!(engine.snapshot().chase_interval_ms, Some(350));
     }
 
     #[test]
@@ -1314,6 +1552,92 @@ mod tests {
     }
 
     #[test]
+    fn static_fx_layer_respects_cue_fade_ms_and_tracks_dirty_flags() {
+        use crate::timeline::{FxConfig, FxKind};
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        assert!(!engine.snapshot().dirty_timeline);
+        engine
+            .upsert_cue(Cue {
+                id: "slow-wash".to_string(),
+                number: 50.0,
+                name: "慢淡入面光".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(1_000),
+                fade_ms: 10_000,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: vec![FxConfig {
+                    kind: FxKind::StaticColor,
+                    target_fixture_ids: vec!["wash-1".to_string()],
+                    speed_ms: 1_000,
+                    phase_spread: 0.0,
+                    color_a: [255, 220, 180, 0],
+                    color_b: [0, 0, 0, 0],
+                    intensity: 255,
+                    strobe_hz: 4.0,
+                }],
+                notes: None,
+            })
+            .unwrap();
+        assert!(engine.snapshot().dirty_timeline);
+        engine.jump_cue("slow-wash", clock.now_ms()).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 0);
+        clock.advance_ms(5_000);
+        engine.tick(clock.now_ms());
+        let mid = engine.current_frame().get(DmxAddress::new(1).unwrap());
+        assert!((120..=135).contains(&mid), "expected ~128 at 50% of 10s fade, got {mid}");
+        clock.advance_ms(5_000);
+        engine.tick(clock.now_ms());
+        assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 255);
+        engine.clear_dirty("timeline");
+        assert!(!engine.snapshot().dirty_timeline);
+    }
+
+    #[test]
+    fn cues_auto_renumber_when_reordered_chronologically() {
+        let mut engine = EngineState::with_default_club_show();
+        engine.reset_blank_timeline();
+        assert!(engine.show().cues.is_empty());
+        engine
+            .upsert_cue(Cue {
+                id: "c-a".to_string(),
+                number: 1.0,
+                name: "first".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(5_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: Vec::new(),
+                notes: None,
+            })
+            .unwrap();
+        engine
+            .upsert_cue(Cue {
+                id: "c-b".to_string(),
+                number: 2.0,
+                name: "moved-before".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(1_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: Vec::new(),
+                notes: None,
+            })
+            .unwrap();
+        let cues = &engine.show().cues;
+        assert_eq!(cues[0].name, "moved-before");
+        assert_eq!(cues[0].number, 1.0);
+        assert_eq!(cues[1].name, "first");
+        assert_eq!(cues[1].number, 2.0);
+    }
+
+    #[test]
     fn legacy_timeline_scope_and_fx_deserialize_gracefully() {
         let json = r#"{
           "schemaVersion": 1,
@@ -1345,6 +1669,61 @@ mod tests {
         let tl = TimelineFile::from_json(json).expect("legacy timeline must deserialize");
         assert_eq!(tl.scope.mode, crate::timeline::ScopeMode::All);
         assert_eq!(tl.cues[0].resolved_fx_layers().len(), 1);
+    }
+
+    #[test]
+    fn overlay_scene_toggles_only_listed_channels_without_changing_colors() {
+        use crate::show::RawChannelValue;
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        engine.recall_scene("par-red", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 255); // par-1 dim
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255); // par-1 red
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0); // par-1 strobe
+
+        engine
+            .upsert_scene(Scene {
+                id: "ov-strobe".to_string(),
+                name: "爆閃覆蓋".to_string(),
+                kind: SceneKind::Overlay,
+                color_hint: Some("#d9922e".to_string()),
+                color_hint_2: None,
+                fade_ms: 0,
+                values: vec![SceneValue {
+                    fixture_id: "par-1".to_string(),
+                    channel_offset: 6,
+                    value: 220,
+                }],
+                raw_values: vec![RawChannelValue {
+                    address: DmxAddress::new(2).unwrap(),
+                    value: 180,
+                }],
+            })
+            .unwrap();
+
+        // Toggle ON: strobe + raw ch 2 apply, red color untouched.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 220);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(2).unwrap()), 180);
+        assert_eq!(engine.snapshot().active_overlay_scene_ids, vec!["ov-strobe"]);
+
+        // Switching full color scene keeps overlay running.
+        engine.recall_scene("par-blue", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 220);
+
+        // Toggle OFF: returns strobe to 0 while keeping par-blue.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0);
+        assert!(engine.snapshot().active_overlay_scene_ids.is_empty());
+
+        // Toggle ON then recall all-off clears overlays completely.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        engine.recall_scene("all-off", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0);
+        assert!(engine.snapshot().active_overlay_scene_ids.is_empty());
     }
 
     #[test]

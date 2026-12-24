@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "kind": "dmx-stage",
+  "name": "雙層 Truss 舞台",
+  "stageWidth": 14.0,
+  "stageDepth": 9.0,
+  "supports": [
+    {
+      "id": "truss-front",
+      "name": "前排 Truss",
+      "kind": "truss",
+      "x": 0.0,
+      "y": 4.9,
+      "z": 4.0,
+      "rotationYDeg": 0.0,
+      "width": 11.4,
+      "height": 4.9
+    },
+    {
+      "id": "truss-rear",
+      "name": "後排 Truss",
+      "kind": "truss",
+      "x": 0.0,
+      "y": 4.9,
+      "z": -2.5,
+      "rotationYDeg": 0.0,
+      "width": 11.4,
+      "height": 4.9
+    }
+  ],
+  "placements": [
+    {
+      "fixtureId": "wash-1",
+      "supportId": "truss-front",
+      "x": -4.4,
+      "y": 4.7,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-2",
+      "supportId": "truss-front",
+      "x": -3.142857,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-3",
+      "supportId": "truss-front",
+      "x": -1.8857143,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-4",
+      "supportId": "truss-front",
+      "x": -0.6285715,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-5",
+      "supportId": "truss-front",
+      "x": 0.6285715,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-6",
+      "supportId": "truss-front",
+      "x": 1.8857145,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-7",
+      "supportId": "truss-front",
+      "x": 3.142857,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "wash-8",
+      "supportId": "truss-front",
+      "x": 4.4,
+      "y": 4.72,
+      "z": 4.0,
+      "yawDeg": 0.0,
+      "pitchDeg": 45.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-1",
+      "supportId": "truss-rear",
+      "x": -4.2,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-2",
+      "supportId": "truss-rear",
+      "x": -2.9999998,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-3",
+      "supportId": "truss-rear",
+      "x": -1.7999997,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-4",
+      "supportId": "truss-rear",
+      "x": -0.5999999,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-5",
+      "supportId": "truss-rear",
+      "x": 0.6000004,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-6",
+      "supportId": "truss-rear",
+      "x": 1.8000002,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-7",
+      "supportId": "truss-rear",
+      "x": 3.0,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "par-8",
+      "supportId": "truss-rear",
+      "x": 4.2,
+      "y": 4.72,
+      "z": -2.5,
+      "yawDeg": 0.0,
+      "pitchDeg": 16.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "beam-1",
+      "supportId": "truss-rear",
+      "x": -2.6,
+      "y": 4.65,
+      "z": -1.4,
+      "yawDeg": 0.0,
+      "pitchDeg": 0.0,
+      "visible": true
+    },
+    {
+      "fixtureId": "beam-2",
+      "supportId": "truss-rear",
+      "x": 2.6,
+      "y": 4.65,
+      "z": -1.4,
+      "yawDeg": 0.0,
+      "pitchDeg": 0.0,
+      "visible": true
+    }
+  ]
+}

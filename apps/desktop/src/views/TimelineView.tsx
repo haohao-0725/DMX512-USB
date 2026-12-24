@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  FilePlus2,
   Music,
   Pause,
   Pencil,
@@ -21,7 +22,9 @@ import type { SharedAudioState } from '../App';
 import { isTauriRuntime, type ConsoleConnection } from '../client';
 import { FolderPanel } from '../components/FolderPanel';
 import { FxLayersEditor, makeDefaultFxLayer } from '../components/FxLayersEditor';
+import { NumericInput } from '../components/NumericInput';
 import { Stage3DPreview } from '../components/Stage3DPreview';
+import { useTapTempo } from '../hooks/useTapTempo';
 import {
   FX_KIND_LABELS,
   formatTimeMs,
@@ -77,13 +80,17 @@ export function TimelineView({
   const { engine } = snapshot;
   const { show, stage, timelineScope } = engine;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const waveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const waveWrapRef = useRef<HTMLDivElement>(null);
+  const waveBaseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const waveOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 1200, h: 124 });
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const peaks = show.waveformPeaks ?? [];
   const displayedAudioName = audio.audioName ?? show.audioFileName ?? null;
 
-  // Add / Edit Cue form
+  // Add / Edit Cue form (hidden by default so replaying never accidentally creates a duplicate cue)
+  const [cueFormMode, setCueFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingCueId, setEditingCueId] = useState<string | null>(null);
   const [cueNumber, setCueNumber] = useState<string>('');
   const [cueName, setCueName] = useState('新 Cue');
@@ -92,140 +99,295 @@ export function TimelineView({
   const [cueChaseId, setCueChaseId] = useState(show.chases[0]?.id ?? '');
   const [fxLayers, setFxLayers] = useState<FxConfig[]>(() => [makeDefaultFxLayer()]);
   const [cueTimeSec, setCueTimeSec] = useState((engine.timelinePositionMs / 1000).toFixed(1));
+  const [cueTimeDirty, setCueTimeDirty] = useState(false);
   const [cueFadeMs, setCueFadeMs] = useState(400);
   const [cueDelayMs, setCueDelayMs] = useState(0);
   const [showScopeFixtures, setShowScopeFixtures] = useState(false);
 
-  // HiDPI crisp waveform & staggered cue badges.
+  // Waveform zoom & drag state
+  const [waveZoom, setWaveZoom] = useState(1);
+  const [dragCueState, setDragCueState] = useState<{ cueId: string; previewMs: number } | null>(null);
+  const [dragPlayheadMs, setDragPlayheadMs] = useState<number | null>(null);
+  const lastSeekPushRef = useRef(0);
+  const dragModeRef = useRef<{ kind: 'playhead' } | { kind: 'cue'; cue: Cue } | null>(null);
+  const cueHitboxesRef = useRef<{ cue: Cue; x1: number; y1: number; x2: number; y2: number }[]>([]);
+  const timelineTap = useTapTempo();
+
+  const effectivePlayheadMs = dragPlayheadMs ?? engine.timelinePositionMs;
+  const displayedCueTimeSec =
+    editingCueId || cueTimeDirty
+      ? Number(cueTimeSec) || 0
+      : Number((engine.timelinePositionMs / 1000).toFixed(1));
+
+  // Track canvas container size once (never torn down during playback ticks).
   useEffect(() => {
-    const canvas = waveCanvasRef.current;
-    if (!canvas) return;
-
-    const draw = () => {
-      const rect = canvas.getBoundingClientRect();
-      const cssW = Math.max(300, Math.round(rect.width || 1200));
-      const cssH = Math.max(96, Math.round(rect.height || 112));
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
-      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-        canvas.width = Math.round(cssW * dpr);
-        canvas.height = Math.round(cssH * dpr);
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
-
-      ctx.fillStyle = '#0f0f10';
-      ctx.fillRect(0, 0, cssW, cssH);
-
-      ctx.strokeStyle = 'rgba(237,237,237,0.08)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, cssH / 2 + 8);
-      ctx.lineTo(cssW, cssH / 2 + 8);
-      ctx.stroke();
-
-      const waveTop = 26;
-      const waveH = cssH - waveTop - 6;
-      if (peaks.length > 0) {
-        const barStep = cssW / peaks.length;
-        const barW = Math.max(1.5, barStep - 1);
-        ctx.fillStyle = 'rgba(161,161,166,0.45)';
-        for (let i = 0; i < peaks.length; i++) {
-          const amp = Math.max(2, peaks[i] * waveH);
-          const x = Math.round(i * barStep);
-          const y = waveTop + (waveH - amp) / 2;
-          ctx.fillRect(x, y, barW, amp);
-        }
-      }
-
-      const dur = Math.max(1, engine.timelineDurationMs);
-      let lastXRow0 = -999;
-      let lastXRow1 = -999;
-      for (const cue of show.cues) {
-        if (cue.timecodeMs === undefined) continue;
-        const x = (cue.timecodeMs / dur) * cssW;
-        const active = engine.activeCueId === cue.id;
-        ctx.strokeStyle = active ? '#38bdf8' : 'rgba(232,230,224,0.42)';
-        ctx.lineWidth = active ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(x) + 0.5, 18);
-        ctx.lineTo(Math.round(x) + 0.5, cssH);
-        ctx.stroke();
-
-        const tag = String(cue.number);
-        const tagW = Math.max(18, tag.length * 7 + 8);
-        let rowY = 3;
-        if (x - lastXRow0 >= tagW + 3) {
-          rowY = 3;
-          lastXRow0 = x;
-        } else if (x - lastXRow1 >= tagW + 3) {
-          rowY = 19;
-          lastXRow1 = x;
-        } else {
-          rowY = 3;
-          lastXRow0 = x;
-        }
-        const boxX = Math.min(cssW - tagW, Math.max(0, Math.round(x - tagW / 2)));
-        ctx.fillStyle = active ? '#38bdf8' : '#2c2c30';
-        ctx.beginPath();
-        ctx.roundRect(boxX, rowY, tagW, 14, 3);
-        ctx.fill();
-        ctx.fillStyle = active ? '#0f0f10' : '#ededed';
-        ctx.font = '600 10px Consolas, ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tag, boxX + tagW / 2, rowY + 7.5);
-      }
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-
-      const px = Math.round((engine.timelinePositionMs / dur) * cssW) + 0.5;
-      ctx.strokeStyle = '#d9922e';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, cssH);
-      ctx.stroke();
-      ctx.fillStyle = '#d9922e';
-      ctx.beginPath();
-      ctx.moveTo(px - 6, 0);
-      ctx.lineTo(px + 6, 0);
-      ctx.lineTo(px, 9);
-      ctx.closePath();
-      ctx.fill();
+    const wrap = waveWrapRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const rect = wrap.getBoundingClientRect();
+      const w = Math.max(300, Math.round(rect.width || 1200));
+      const h = Math.max(108, Math.round(rect.height || 124));
+      setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
-
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(wrap);
     return () => ro.disconnect();
-  }, [peaks, show.cues, engine.timelineDurationMs, engine.timelinePositionMs, engine.activeCueId]);
+  }, [waveZoom]);
 
-  const handleCanvasScrub = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Layer 1 (Static Base): grid ticks + all 1200 RMS/Peak waveform bars. Zero redraws during playback or scrubbing!
+  useEffect(() => {
+    const canvas = waveBaseCanvasRef.current;
+    if (!canvas) return;
+    const { w: cssW, h: cssH } = canvasSize;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0f0f10';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const dur = Math.max(1, engine.timelineDurationMs);
+    const tickSec = waveZoom >= 8 ? 2 : waveZoom >= 4 ? 5 : waveZoom >= 2 ? 10 : 30;
+    ctx.strokeStyle = 'rgba(237,237,237,0.05)';
+    ctx.fillStyle = '#6f6f76';
+    ctx.font = '10px Consolas, ui-monospace, monospace';
+    for (let tMs = 0; tMs <= dur; tMs += tickSec * 1000) {
+      const tx = Math.round((tMs / dur) * cssW) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(tx, 34);
+      ctx.lineTo(tx, cssH);
+      ctx.stroke();
+      const m = Math.floor(tMs / 60000);
+      const s = Math.floor((tMs % 60000) / 1000);
+      ctx.fillText(`${m}:${String(s).padStart(2, '0')}`, tx + 3, cssH - 4);
+    }
+
+    ctx.strokeStyle = 'rgba(237,237,237,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, cssH / 2 + 12);
+    ctx.lineTo(cssW, cssH / 2 + 12);
+    ctx.stroke();
+
+    const waveTop = 36;
+    const waveH = cssH - waveTop - 16;
+    if (peaks.length > 0) {
+      const barStep = cssW / peaks.length;
+      const barW = Math.max(0.9, barStep > 2 ? barStep - 0.8 : barStep);
+      ctx.fillStyle = 'rgba(161,161,166,0.55)';
+      for (let i = 0; i < peaks.length; i++) {
+        const amp = Math.max(1.5, peaks[i] * waveH);
+        const x = i * barStep;
+        const y = waveTop + (waveH - amp) / 2;
+        ctx.fillRect(x, y, barW, amp);
+      }
+    }
+  }, [peaks, engine.timelineDurationMs, waveZoom, canvasSize]);
+
+  // Layer 2 (Lightweight Overlay): cue markers + amber playhead line only.
+  useEffect(() => {
+    const canvas = waveOverlayCanvasRef.current;
+    if (!canvas) return;
+    const { w: cssW, h: cssH } = canvasSize;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const dur = Math.max(1, engine.timelineDurationMs);
+    const hitboxes: { cue: Cue; x1: number; y1: number; x2: number; y2: number }[] = [];
+    let lastXRow0 = -999;
+    let lastXRow1 = -999;
+    for (const cue of show.cues) {
+      if (cue.timecodeMs === undefined) continue;
+      const effectiveMs =
+        dragCueState && dragCueState.cueId === cue.id
+          ? dragCueState.previewMs
+          : cue.timecodeMs;
+      const x = (effectiveMs / dur) * cssW;
+      const active = engine.activeCueId === cue.id;
+      const dragging = dragCueState?.cueId === cue.id;
+      ctx.strokeStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : 'rgba(232,230,224,0.42)';
+      ctx.lineWidth = active || dragging ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, 18);
+      ctx.lineTo(Math.round(x) + 0.5, cssH);
+      ctx.stroke();
+
+      const tag = String(cue.number);
+      const tagW = Math.max(20, tag.length * 7 + 8);
+      let rowY = 3;
+      if (x - lastXRow0 >= tagW + 3) {
+        rowY = 3;
+        lastXRow0 = x;
+      } else if (x - lastXRow1 >= tagW + 3) {
+        rowY = 19;
+        lastXRow1 = x;
+      } else {
+        rowY = 3;
+        lastXRow0 = x;
+      }
+      const boxX = Math.min(cssW - tagW, Math.max(0, Math.round(x - tagW / 2)));
+      ctx.fillStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : '#2c2c30';
+      ctx.beginPath();
+      ctx.roundRect(boxX, rowY, tagW, 14, 3);
+      ctx.fill();
+      ctx.fillStyle = active || dragging ? '#0f0f10' : '#ededed';
+      ctx.font = '600 10px Consolas, ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, boxX + tagW / 2, rowY + 7.5);
+      hitboxes.push({ cue, x1: boxX - 3, y1: rowY - 2, x2: boxX + tagW + 3, y2: rowY + 16 });
+    }
+    cueHitboxesRef.current = hitboxes;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+
+    const px = Math.round((effectivePlayheadMs / dur) * cssW) + 0.5;
+    ctx.strokeStyle = '#d9922e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, cssH);
+    ctx.stroke();
+    ctx.fillStyle = '#d9922e';
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px, 10);
+    ctx.closePath();
+    ctx.fill();
+  }, [
+    show.cues,
+    engine.timelineDurationMs,
+    effectivePlayheadMs,
+    engine.activeCueId,
+    dragCueState,
+    canvasSize,
+  ]);
+
+  const posMsFromPointer = (e: React.PointerEvent<HTMLCanvasElement>): number => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const posMs = Math.round(ratio * engine.timelineDurationMs);
-    audio.onSeekAudio(posMs);
-    setCueTimeSec((posMs / 1000).toFixed(1));
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    return Math.round(ratio * engine.timelineDurationMs);
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    // Hit-test cue badges first so dragging a cue badge moves that cue horizontally.
+    const hit = [...cueHitboxesRef.current]
+      .reverse()
+      .find((h) => x >= h.x1 && x <= h.x2 && y >= h.y1 && y <= h.y2);
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (hit) {
+      dragModeRef.current = { kind: 'cue', cue: hit.cue };
+      setDragCueState({ cueId: hit.cue.id, previewMs: hit.cue.timecodeMs ?? 0 });
+    } else {
+      dragModeRef.current = { kind: 'playhead' };
+      const posMs = posMsFromPointer(e);
+      setDragPlayheadMs(posMs);
+      setCueTimeDirty(false);
+      // Throttle DMX/engine seek during drag; commit `<audio>` seek cleanly on pointerup to avoid decoder stutter.
+      audio.onSeekAudio(posMs, false);
+      lastSeekPushRef.current = performance.now();
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const mode = dragModeRef.current;
+    if (!mode) return;
+    const posMs = posMsFromPointer(e);
+    if (mode.kind === 'cue') {
+      setDragCueState({ cueId: mode.cue.id, previewMs: posMs });
+    } else {
+      setDragPlayheadMs(posMs);
+      const now = performance.now();
+      if (now - lastSeekPushRef.current >= 40) {
+        lastSeekPushRef.current = now;
+        audio.onSeekAudio(posMs, false);
+      }
+    }
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const mode = dragModeRef.current;
+    dragModeRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const finalMs = posMsFromPointer(e);
+    if (mode?.kind === 'cue') {
+      onCommand({
+        type: 'upsertCue',
+        cue: { ...mode.cue, timecodeMs: finalMs },
+      });
+      setDragCueState(null);
+    } else if (mode?.kind === 'playhead') {
+      setDragPlayheadMs(null);
+      setCueTimeDirty(false);
+      audio.onSeekAudio(finalMs, true);
+    }
+  };
+
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const levels = [1, 2, 4, 8];
+      const idx = levels.indexOf(waveZoom);
+      const nextIdx =
+        e.deltaY < 0
+          ? Math.min(levels.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      setWaveZoom(levels[nextIdx]);
+    }
   };
 
   const resetCueForm = () => {
+    setCueFormMode('closed');
     setEditingCueId(null);
     setCueNumber('');
     setCueName(`新 Cue ${show.cues.length + 1}`);
     setCueMode('fx');
     setFxLayers([makeDefaultFxLayer()]);
+    setCueTimeDirty(false);
+    setCueTimeSec((engine.timelinePositionMs / 1000).toFixed(1));
+    setCueFadeMs(400);
+    setCueDelayMs(0);
+  };
+
+  const openNewCueForm = () => {
+    setCueFormMode('create');
+    setEditingCueId(null);
+    setCueNumber('');
+    setCueName(`新 Cue ${show.cues.length + 1}`);
+    setCueMode('fx');
+    setFxLayers([makeDefaultFxLayer()]);
+    setCueTimeDirty(false);
+    setCueTimeSec((engine.timelinePositionMs / 1000).toFixed(1));
     setCueFadeMs(400);
     setCueDelayMs(0);
   };
 
   const handleEditCue = (cue: Cue) => {
+    setCueFormMode('edit');
     setEditingCueId(cue.id);
     setCueNumber(String(cue.number));
     setCueName(cue.name);
     setCueSceneId(cue.sceneId);
+    setCueTimeDirty(true);
     setCueTimeSec(cue.timecodeMs !== undefined ? (cue.timecodeMs / 1000).toFixed(1) : '0.0');
     setCueFadeMs(cue.fadeMs);
     setCueDelayMs(cue.delayMs);
@@ -251,12 +413,17 @@ export function TimelineView({
       editingCueId && Number.isFinite(parsedNum) && parsedNum > 0
         ? parsedNum
         : show.cues.length + 1;
+    // New cues default to the exact current playhead position unless manually edited.
+    const timeMs =
+      editingCueId || cueTimeDirty
+        ? Math.max(0, Math.round(Number(cueTimeSec) * 1000))
+        : engine.timelinePositionMs;
     const cue: Cue = {
       id: editingCueId ?? `cue-${Date.now()}`,
       number: nextNum,
       name: cueName.trim() || `Cue ${nextNum}`,
       sceneId: cueSceneId || fallbackScene,
-      timecodeMs: Math.max(0, Math.round(Number(cueTimeSec) * 1000)),
+      timecodeMs: timeMs,
       fadeMs: Math.max(0, Number(cueFadeMs)),
       delayMs: Math.max(0, Number(cueDelayMs)),
       chaseId: cueMode === 'chase' ? cueChaseId || show.chases[0]?.id : undefined,
@@ -265,6 +432,27 @@ export function TimelineView({
     };
     onCommand({ type: 'upsertCue', cue });
     resetCueForm();
+  };
+
+  const handleNewTimeline = async () => {
+    if (engine.dirtyTimeline) {
+      if (isTauriRuntime()) {
+        const { confirm } = await import('@tauri-apps/plugin-dialog');
+        const ok = await confirm('目前燈表尚有未儲存的變更，確定要清空並開啟新空白燈表嗎？', {
+          title: '開新空白燈表',
+          kind: 'warning',
+          okLabel: '清空開新燈表',
+          cancelLabel: '取消',
+        });
+        if (!ok) return;
+      } else if (!window.confirm('目前燈表尚有未儲存的變更，確定要清空並開啟新空白燈表嗎？')) {
+        return;
+      }
+    }
+    audio.onClearAudio();
+    onCommand({ type: 'resetBlankTimeline' });
+    resetCueForm();
+    setSaveNotice('已開啟新的空白燈表（保留目前 Patch 與 3D 舞台）。');
   };
 
   const handleSaveTimeline = async () => {
@@ -386,11 +574,41 @@ export function TimelineView({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            onClick={timelineTap.tap}
+            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.14)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+            title="連續點擊測速，可在效果層中一鍵套用"
+          >
+            <span>TAP BPM</span>
+            <span className="font-mono-num text-[#d9922e]">
+              {timelineTap.bpm ?? '--'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleNewTimeline()}
+            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+            title="清空目前 Cue 與音檔並開啟新空白燈表（保留 Patch 與 3D 舞台）"
+          >
+            <FilePlus2 size={14} strokeWidth={1.5} />
+            開新燈表
+          </button>
+
+          <button
+            type="button"
             onClick={handleSaveTimeline}
-            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
+            className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              engine.dirtyTimeline
+                ? 'bg-[#ededed] text-[#141415] border border-[#d9922e] hover:bg-[#d8d8da]'
+                : 'bg-[#ededed] text-[#141415] hover:bg-[#d8d8da]'
+            }`}
+            title={engine.dirtyTimeline ? '燈表有未儲存的變更' : '另存目前燈表 (.dmxtimeline.json)'}
           >
             <Save size={14} strokeWidth={1.5} />
-            另存燈表
+            <span>另存燈表</span>
+            {engine.dirtyTimeline ? (
+              <span className="h-2 w-2 rounded-full bg-[#d9922e] shrink-0" />
+            ) : null}
           </button>
 
           <div className="font-mono-num text-2xl font-medium text-[#ededed] bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] rounded-lg px-3 py-1">
@@ -534,17 +752,27 @@ export function TimelineView({
 
         <section className="surface-card p-4 flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
-            <span className="font-mono-num text-xs text-[#85858b]">
-              {engine.activeFxLayers && engine.activeFxLayers.length > 0
-                ? `${engine.activeFxLayers.length} 層 FX 執行中`
-                : engine.activeFx
-                  ? `FX 執行中：${FX_KIND_LABELS[engine.activeFx.kind]}`
-                  : `${show.cues.length} 個 Cue`}
-            </span>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
+              <span className="font-mono-num text-xs text-[#85858b]">
+                {engine.activeFxLayers && engine.activeFxLayers.length > 0
+                  ? `${engine.activeFxLayers.length} 層 FX`
+                  : engine.activeFx
+                    ? FX_KIND_LABELS[engine.activeFx.kind]
+                    : `${show.cues.length} 個 Cue`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openNewCueForm}
+              className="h-7 px-2.5 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1 hover:bg-[#d8d8da] cursor-pointer"
+            >
+              <Plus size={13} strokeWidth={1.75} />
+              新增 Cue
+            </button>
           </div>
 
-          <div className="overflow-y-auto max-h-[250px]">
+          <div className={`overflow-y-auto ${cueFormMode === 'closed' ? 'max-h-[340px]' : 'max-h-[210px]'}`}>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[rgba(237,237,237,0.08)] text-[#85858b]">
@@ -592,7 +820,7 @@ export function TimelineView({
                         <td className="py-2 pr-2">
                           <div className="text-[#ededed]">{cue.name}</div>
                           <div className="text-[11px] text-[#85858b]">
-                            {badge} · Fade {cue.fadeMs} ms
+                            {badge} · Fade {cue.fadeMs} ms（{(cue.fadeMs / 1000).toFixed(1)} s）
                           </div>
                         </td>
                         <td className="py-2 text-right whitespace-nowrap">
@@ -632,16 +860,48 @@ export function TimelineView({
             </table>
           </div>
 
+          {cueFormMode === 'closed' ? (
+            <div className="border-t border-[rgba(237,237,237,0.08)] pt-2.5 text-[11px] text-[#85858b]">
+              點選各 Cue 右側的鉛筆圖示進行編輯，或按右上角「＋ 新增 Cue」在目前播放位置建立新 Cue。
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmitCue}
-            className="flex flex-col gap-2 border-t border-[rgba(237,237,237,0.08)] pt-3 text-xs"
+            onKeyDown={(e) => {
+              // Prevent Enter inside text/number inputs from prematurely closing editing or triggering cues.
+              if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+            className={`flex flex-col gap-2 border-t pt-3 text-xs ${
+              cueFormMode === 'edit' ? 'border-[rgba(217,146,46,0.45)]' : 'border-[rgba(237,237,237,0.08)]'
+            }`}
           >
-            <div className="grid grid-cols-[1fr_108px_68px_68px] gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  cueFormMode === 'edit' ? 'text-[#d9922e]' : 'text-[#a1a1a6]'
+                }`}
+              >
+                {cueFormMode === 'edit'
+                  ? `正在編輯 Cue ${cueNumber}：${cueName}`
+                  : '新增 Cue（預設放在目前播放位置）'}
+              </span>
+              <button
+                type="button"
+                onClick={resetCueForm}
+                className="text-[11px] text-[#85858b] hover:text-[#ededed] cursor-pointer"
+              >
+                關閉
+              </button>
+            </div>
+            <div className="grid grid-cols-[1fr_92px_68px_68px] gap-1.5">
               <input
                 value={cueName}
                 onChange={(e) => setCueName(e.target.value)}
                 placeholder="Cue 名稱"
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
+                className="h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
                 required
               />
               <select
@@ -653,31 +913,36 @@ export function TimelineView({
                     setFxLayers([makeDefaultFxLayer()]);
                   }
                 }}
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
+                className="h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
               >
                 <option value="fx">多層 FX</option>
                 <option value="chase">Chase 輪替</option>
                 <option value="scene">靜態場景</option>
               </select>
-              <input
-                type="number"
-                step="0.1"
+              <NumericInput
+                value={displayedCueTimeSec}
                 min={0}
-                value={cueTimeSec}
-                onChange={(e) => setCueTimeSec(e.target.value)}
-                title="觸發秒數"
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                step={0.1}
+                decimals={1}
+                title="觸發秒數（新增時預設跟隨目前播放位置）"
+                onCommit={(nextSec) => {
+                  setCueTimeDirty(true);
+                  setCueTimeSec(nextSec.toFixed(1));
+                }}
               />
-              <input
-                type="number"
-                step={100}
-                min={0}
+              <NumericInput
                 value={cueFadeMs}
-                onChange={(e) => setCueFadeMs(Number(e.target.value))}
-                title="Fade ms"
-                className="h-8 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                min={0}
+                step={100}
+                decimals={0}
+                title="此 Cue 啟動時的淡入／交叉過渡時間 Fade ms（同時套用到底層場景與 FX 效果層）"
+                onCommit={setCueFadeMs}
               />
             </div>
+
+            <p className="text-[10px] text-[#85858b] leading-snug">
+              目前淡入：<span className="font-mono-num text-[#ededed]">{cueFadeMs} ms（{(cueFadeMs / 1000).toFixed(1)} s）</span> — 同時套用至底層場景與 FX 效果層（10 秒請輸入 <span className="font-mono-num">10000</span>）。
+            </p>
 
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] text-[#85858b] shrink-0">底層場景</span>
@@ -699,6 +964,7 @@ export function TimelineView({
                 layers={fxLayers}
                 groups={show.groups}
                 patch={show.patch}
+                measuredBpm={timelineTap.bpm}
                 onChange={setFxLayers}
               />
             ) : cueMode === 'chase' ? (
@@ -717,36 +983,36 @@ export function TimelineView({
 
             <div className="flex items-center justify-between gap-2">
               <label className="inline-flex items-center gap-1.5 text-[#85858b]">
-                <span>Delay ms</span>
-                <input
-                  type="number"
+                <span>延遲 ms</span>
+                <NumericInput
+                  value={cueDelayMs}
                   min={0}
                   step={100}
-                  value={cueDelayMs}
-                  onChange={(e) => setCueDelayMs(Number(e.target.value))}
-                  className="w-16 h-7 rounded bg-[#141415] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
+                  decimals={0}
+                  className="w-16"
+                  title="Cue 延遲觸發毫秒"
+                  onCommit={setCueDelayMs}
                 />
               </label>
               <div className="flex items-center gap-1.5">
-                {editingCueId ? (
-                  <button
-                    type="button"
-                    onClick={resetCueForm}
-                    className="h-8 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
-                  >
-                    取消編輯
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={resetCueForm}
+                  className="h-8 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
+                >
+                  取消
+                </button>
                 <button
                   type="submit"
                   className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus size={14} strokeWidth={1.5} />
-                  {editingCueId ? '更新 Cue' : '加入 Cue'}
+                  {cueFormMode === 'edit' ? '儲存變更' : '加入 Cue'}
                 </button>
               </div>
             </div>
           </form>
+          )}
         </section>
       </div>
 
@@ -765,11 +1031,28 @@ export function TimelineView({
               <span className="h-2.5 w-2.5 rounded-sm bg-[#38bdf8]" /> 目前 Cue
             </span>
             <span className="text-[11px] text-[#85858b] hidden sm:inline">
-              按空白鍵播放 / 暫停
+              空白鍵播放／← → 跳 5 秒／拖曳標籤移 Cue／Ctrl+滾輪縮放
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-0.5 gap-0.5 text-[11px]">
+              {[1, 2, 4, 8].map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setWaveZoom(z)}
+                  className={`h-7 px-2 rounded font-mono-num cursor-pointer ${
+                    waveZoom === z
+                      ? 'bg-[#232325] text-[#ededed] border border-[rgba(217,146,46,0.5)]'
+                      : 'text-[#85858b] hover:text-[#ededed] border border-transparent'
+                  }`}
+                  title={`波形縮放 ${z}×`}
+                >
+                  {z}×
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               aria-pressed={audio.audioOutputEnabled}
@@ -876,11 +1159,27 @@ export function TimelineView({
 
         {audio.audioNotice ? <div className="text-xs text-[#a1a1a6]">{audio.audioNotice}</div> : null}
 
-        <canvas
-          ref={waveCanvasRef}
-          onClick={handleCanvasScrub}
-          className="w-full h-[112px] block rounded-lg border border-[rgba(237,237,237,0.08)] cursor-pointer"
-        />
+        <div className="w-full overflow-x-auto rounded-lg border border-[rgba(237,237,237,0.08)] bg-[#0f0f10]">
+          <div
+            ref={waveWrapRef}
+            style={{ width: `${waveZoom * 100}%`, minWidth: '100%' }}
+            className="relative h-[124px]"
+          >
+            <canvas
+              ref={waveBaseCanvasRef}
+              className="absolute inset-0 w-full h-full block pointer-events-none"
+            />
+            <canvas
+              ref={waveOverlayCanvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onWheel={handleCanvasWheel}
+              className="absolute inset-0 w-full h-full block cursor-ew-resize touch-none"
+            />
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -77,13 +77,27 @@ pub struct RawChannelValue {
     pub value: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneKind {
+    /// Normal full scene replacing the playback look.
+    #[default]
+    Full,
+    /// Partial/overlay scene touching only explicitly listed channels (e.g. strobe or raw offsets).
+    Overlay,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scene {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: SceneKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_hint_2: Option<String>,
     #[serde(default)]
     pub fade_ms: u64,
     #[serde(default)]
@@ -186,6 +200,10 @@ impl ShowFile {
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a.number.total_cmp(&b.number),
         });
+        // Always keep cue numbers strictly sequential in chronological order (1, 2, 3...).
+        for (idx, cue) in self.cues.iter_mut().enumerate() {
+            cue.number = (idx + 1) as f32;
+        }
     }
 
     pub fn upsert_group(&mut self, group: FixtureGroup) -> Result<(), CoreError> {
@@ -632,7 +650,9 @@ impl ShowFile {
             Scene {
                 id: id.to_string(),
                 name: name.to_string(),
+                kind: SceneKind::Full,
                 color_hint: Some(hint.to_string()),
+                color_hint_2: None,
                 fade_ms: 0,
                 values,
                 raw_values: Vec::new(),
@@ -642,7 +662,9 @@ impl ShowFile {
         let wash_scene = |id: &str, name: &str, dim: u8| Scene {
             id: id.to_string(),
             name: name.to_string(),
+            kind: SceneKind::Full,
             color_hint: Some("#E8D5B0".to_string()),
+            color_hint_2: None,
             fade_ms: 0,
             values: wash_ids
                 .iter()
@@ -667,7 +689,9 @@ impl ShowFile {
         let beam_home = Scene {
             id: "beam-home".to_string(),
             name: "Beam 定位白光".to_string(),
+            kind: SceneKind::Full,
             color_hint: Some("#F5F5F0".to_string()),
+            color_hint_2: None,
             fade_ms: 0,
             values: beam_ids
                 .iter()
@@ -695,7 +719,9 @@ impl ShowFile {
             Scene {
                 id: "all-off".to_string(),
                 name: "全部歸零".to_string(),
+                kind: SceneKind::Full,
                 color_hint: Some("#2A2A2D".to_string()),
+                color_hint_2: None,
                 fade_ms: 0,
                 values: Vec::new(),
                 raw_values: Vec::new(),

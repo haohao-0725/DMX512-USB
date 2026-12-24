@@ -32,7 +32,8 @@ export interface SharedAudioState {
   onRefreshDevices: (requestPermission: boolean) => void;
   onLoadAudioFile: (file: File) => void;
   onPickAudioNative: () => void;
-  onSeekAudio: (positionMs: number) => void;
+  onClearAudio: () => void;
+  onSeekAudio: (positionMs: number, commitAudio?: boolean) => void;
 }
 
 function audioMimeFromName(name: string): string {
@@ -74,6 +75,7 @@ export default function App() {
   const connRef = useRef<ConsoleConnection | null>(null);
   const snapshotRef = useRef<ConsoleSnapshot | null>(null);
   snapshotRef.current = snapshot;
+  const lastSeekRef = useRef<{ ms: number; at: number } | null>(null);
 
   // Persistent audio player state lifted to App so switching tabs NEVER kills or loses loaded music.
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -126,22 +128,101 @@ export default function App() {
     return connRef.current.sendCommandChecked(cmd);
   };
 
-  // Global Spacebar play/pause shortcut (desktop only, ignores inputs/buttons).
+  // Global keyboard shortcuts (desktop only):
+  // Space = play/pause (even after clicking a button!), ArrowLeft / ArrowRight = seek -5s / +5s.
   useEffect(() => {
     if (isRemote) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isTextField =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+      if (isTextField) {
         return;
       }
       const snap = snapshotRef.current;
       if (!snap) return;
-      e.preventDefault();
-      sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
+      if (e.code === 'Space') {
+        // Prevent Space from re-activating the previously clicked button.
+        e.preventDefault();
+        e.stopPropagation();
+        if (tag === 'BUTTON') {
+          target?.blur();
+        }
+        sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        if (tag === 'BUTTON') return;
+        e.preventDefault();
+        const deltaMs = e.code === 'ArrowRight' ? 5000 : -5000;
+        const now = performance.now();
+        const baseMs =
+          lastSeekRef.current && now - lastSeekRef.current.at < 400
+            ? lastSeekRef.current.ms
+            : snap.engine.timelinePositionMs;
+        const nextMs = Math.max(0, Math.min(snap.engine.timelineDurationMs, baseMs + deltaMs));
+        lastSeekRef.current = { ms: nextMs, at: now };
+        sendCommand({ type: 'timelineSeek', position_ms: nextMs });
+        if (audioRef.current && audioRef.current.src) {
+          audioRef.current.currentTime = nextMs / 1000;
+        }
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isRemote]);
+
+  // Warn before closing the desktop window if Patch, Stage, or Timeline has unsaved edits.
+  useEffect(() => {
+    if (isRemote) return;
+    const getDirtyLabels = () => {
+      const eng = snapshotRef.current?.engine;
+      if (!eng) return [];
+      const items: string[] = [];
+      if (eng.dirtyPatch) items.push('Patch / 群組 / 場景 / 輪替');
+      if (eng.dirtyStage) items.push('3D 舞台場景');
+      if (eng.dirtyTimeline) items.push('燈表 / Cue / 時間碼');
+      return items;
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (getDirtyLabels().length > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    let unlisten: (() => void) | undefined;
+    let allowClose = false;
+    void (async () => {
+      if (typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)) {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const { confirm } = await import('@tauri-apps/plugin-dialog');
+        const win = getCurrentWindow();
+        unlisten = await win.onCloseRequested(async (event) => {
+          if (allowClose) return;
+          const dirty = getDirtyLabels();
+          if (dirty.length === 0) return;
+          event.preventDefault();
+          const ok = await confirm(
+            `以下項目尚有未儲存的變更：\n• ${dirty.join('\n• ')}\n\n確定要不儲存直接關閉嗎？`,
+            { title: '未儲存變更提醒', kind: 'warning', okLabel: '不儲存關閉', cancelLabel: '返回存檔' },
+          );
+          if (ok) {
+            allowClose = true;
+            await win.close();
+          }
+        });
+      }
+    })();
+
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      unlisten?.();
+    };
   }, [isRemote]);
 
   // Revoke object URL only when replaced or entire App unmounts.
@@ -208,15 +289,17 @@ export default function App() {
     }
   }, [audioOutputEnabled, selectedSinkId, audioUrl]);
 
-  // Keep `<audio>` strictly synced with engine play/pause/stop/position.
+  // Keep `<audio>` synced with engine play/pause/stop/position while ignoring stale in-flight snapshots after a manual seek.
   const timelinePlaying = snapshot?.engine.timelinePlaying ?? false;
   const timelinePosMs = snapshot?.engine.timelinePositionMs ?? 0;
 
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !audioUrl) return;
+    const recentManualSeek =
+      lastSeekRef.current && performance.now() - lastSeekRef.current.at < 400;
     if (timelinePlaying) {
-      if (Math.abs(el.currentTime * 1000 - timelinePosMs) > 400) {
+      if (!recentManualSeek && Math.abs(el.currentTime * 1000 - timelinePosMs) > 450) {
         el.currentTime = timelinePosMs / 1000;
       }
       if (el.paused) {
@@ -224,7 +307,7 @@ export default function App() {
       }
     } else {
       if (!el.paused) el.pause();
-      if (timelinePosMs === 0 && el.currentTime > 0.05) {
+      if (!recentManualSeek && timelinePosMs === 0 && el.currentTime > 0.05) {
         el.currentTime = 0;
       }
     }
@@ -250,25 +333,30 @@ export default function App() {
       const ctx = new AudioContext();
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
       const raw = decoded.getChannelData(0);
-      const buckets = 420;
+      const buckets = 1200;
       const step = Math.max(1, Math.floor(raw.length / buckets));
-      const rmsBuckets: number[] = [];
-      let maxRms = 0.0001;
+      const energyBuckets: number[] = [];
+      let maxEnergy = 0.0001;
       for (let i = 0; i < buckets; i++) {
         let sumSq = 0;
+        let peak = 0;
         const start = i * step;
         const end = Math.min(raw.length, start + step);
         const count = Math.max(1, end - start);
         for (let j = start; j < end; j++) {
           const sample = raw[j];
           sumSq += sample * sample;
+          const abs = Math.abs(sample);
+          if (abs > peak) peak = abs;
         }
         const rms = Math.sqrt(sumSq / count);
-        if (rms > maxRms) maxRms = rms;
-        rmsBuckets.push(rms);
+        // Blend RMS with peak transient so drum hits remain clearly visible even at 1x zoom.
+        const val = 0.72 * rms + 0.28 * peak;
+        if (val > maxEnergy) maxEnergy = val;
+        energyBuckets.push(val);
       }
       // Gentle gamma shaping keeps dynamic contrast legible even on loudness-war rock mixes.
-      const normalized = rmsBuckets.map((v) => Number(Math.pow(v / maxRms, 1.35).toFixed(3)));
+      const normalized = energyBuckets.map((v) => Number(Math.pow(v / maxEnergy, 1.35).toFixed(3)));
       sendCommand({
         type: 'setTimelineAudio',
         audio_file_name: fileName,
@@ -282,8 +370,8 @@ export default function App() {
       await ctx.close();
       setAudioNotice(
         filePath
-          ? '已連結音檔路徑並嵌入 420 筆 RMS 波形，另存燈表後下次開啟會自動載入。'
-          : '已嵌入 420 筆 RMS 波形，另存燈表時會一併寫入 .dmxtimeline.json。',
+          ? '已連結音檔路徑並嵌入 1200 筆高解析 RMS 波形，另存燈表後下次開啟會自動載入。'
+          : '已嵌入 1200 筆高解析 RMS 波形，另存燈表時會一併寫入 .dmxtimeline.json。',
       );
     } catch {
       sendCommand({
@@ -345,9 +433,10 @@ export default function App() {
     })();
   }, [isRemote, showAudioPath]);
 
-  const handleSeekAudio = (posMs: number) => {
+  const handleSeekAudio = (posMs: number, commitAudio = true) => {
+    lastSeekRef.current = { ms: posMs, at: performance.now() };
     sendCommand({ type: 'timelineSeek', position_ms: posMs });
-    if (audioRef.current && audioUrl) {
+    if (commitAudio && audioRef.current && audioUrl) {
       audioRef.current.currentTime = posMs / 1000;
     }
   };
@@ -366,6 +455,18 @@ export default function App() {
     onRefreshDevices: (req) => void refreshAudioOutputs(req),
     onLoadAudioFile: (file) => void handleLoadAudioFile(file),
     onPickAudioNative: () => void handlePickAudioNative(),
+    onClearAudio: () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setAudioUrl(null);
+      setAudioName(null);
+      setAudioPath(null);
+      setAudioMissingPath(null);
+      setAudioNotice(null);
+      lastAutoLoadedPathRef.current = null;
+    },
     onSeekAudio: handleSeekAudio,
   };
 
@@ -395,7 +496,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#141415] text-[#ededed]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[#141415] text-[#ededed]">
       <TopBar
         isRemote={isRemote}
         wsConnected={wsConnected}
@@ -413,7 +514,7 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 overflow-y-auto pb-24">
+      <main className="flex-1 min-h-0 overflow-y-auto pb-24">
         {!snapshot ? (
           <div className="flex items-center justify-center h-[60vh] text-sm text-[#85858b]">
             正在連線至 DMX512-USB 引擎……

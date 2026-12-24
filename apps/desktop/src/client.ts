@@ -1,4 +1,4 @@
-import type { ConsoleSnapshot, EngineCommand, ProjectFileEntry } from './types';
+import type { ConsoleSnapshot, ConsoleTick, EngineCommand, ProjectFileEntry } from './types';
 
 interface ServerInfo {
   port: number;
@@ -81,6 +81,12 @@ export function createConsoleConnection(
   let apiBase = '';
   let wsUrl = '';
   let retryDelayMs = 400;
+  let latestSnapshot: ConsoleSnapshot | null = null;
+
+  const emitSnapshot = (snap: ConsoleSnapshot) => {
+    latestSnapshot = snap;
+    callbacks.onSnapshot(snap);
+  };
 
   const connect = async () => {
     if (disposed) return;
@@ -112,7 +118,21 @@ export function createConsoleConnection(
         try {
           const msg = JSON.parse(String(event.data));
           if (msg.type === 'state' && msg.snapshot) {
-            callbacks.onSnapshot(msg.snapshot as ConsoleSnapshot);
+            emitSnapshot(msg.snapshot as ConsoleSnapshot);
+          } else if (msg.type === 'tick' && msg.tick && latestSnapshot) {
+            // Preserve exact object references for `show`, `stage`, `availableDevices`, `lanUrls`, and `remotePages`.
+            const t = msg.tick as ConsoleTick;
+            emitSnapshot({
+              ...latestSnapshot,
+              activeDevice: t.activeDevice,
+              deviceStatus: t.deviceStatus,
+              remoteClientCount: t.remoteClientCount,
+              lastCommandError: t.lastCommandError,
+              engine: {
+                ...latestSnapshot.engine,
+                ...t.engine,
+              },
+            });
           }
         } catch {
           // Ignore malformed transient frames.
@@ -161,6 +181,12 @@ export function createConsoleConnection(
     cmd: EngineCommand,
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const snap = await invoke<ConsoleSnapshot>('execute_command', { cmd });
+        emitSnapshot(snap);
+        return { ok: true };
+      }
       const res = await fetch(`${apiBase}/api/command`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -170,12 +196,30 @@ export function createConsoleConnection(
       if (!res.ok) {
         return { ok: false, error: body.error ?? '指令失敗' };
       }
-      callbacks.onSnapshot(body as ConsoleSnapshot);
+      emitSnapshot(body as ConsoleSnapshot);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : '網路連線失敗' };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   };
+
+const SPLIT_EXT_MAP: Record<SplitFileKind, { ext: string; filterLabel: string }> = {
+  patch: { ext: '.dmxpatch.json', filterLabel: 'DMX Patch 檔 (*.dmxpatch.json)' },
+  stage: { ext: '.dmxstage.json', filterLabel: 'DMX 3D 舞台檔 (*.dmxstage.json)' },
+  timeline: { ext: '.dmxtimeline.json', filterLabel: 'DMX 燈表檔 (*.dmxtimeline.json)' },
+  show: { ext: '.json', filterLabel: 'DMX 完整場次 (*.json)' },
+};
+
+function stripSplitExtensions(name: string): string {
+  return name.replace(/\.(dmxpatch|dmxstage|dmxtimeline)\.json$/i, '').replace(/\.json$/i, '');
+}
+
+function ensureSplitExtension(rawPath: string, ext: string): string {
+  const lower = rawPath.toLowerCase();
+  if (lower.endsWith(ext.toLowerCase())) return rawPath;
+  const cleaned = rawPath.replace(/\.(dmxpatch|dmxstage|dmxtimeline)\.json$/i, '').replace(/\.json$/i, '');
+  return `${cleaned}${ext}`;
+}
 
   const saveSplitWithDialog = async (
     kind: SplitFileKind,
@@ -183,6 +227,8 @@ export function createConsoleConnection(
     opts?: { name?: string; audioFileName?: string },
   ): Promise<{ ok: boolean; path?: string; error?: string }> => {
     try {
+      const meta = SPLIT_EXT_MAP[kind];
+      const stemOnly = stripSplitExtensions(defaultName);
       let json: string;
       if (isTauriRuntime()) {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -191,26 +237,43 @@ export function createConsoleConnection(
           name: opts?.name ?? null,
           audioFileName: opts?.audioFileName ?? null,
         });
-        const { save } = await import('@tauri-apps/plugin-dialog');
-        const path = await save({
-          defaultPath: defaultName,
-          filters: [{ name: 'DMX JSON', extensions: ['json'] }],
+        const { confirm, save } = await import('@tauri-apps/plugin-dialog');
+        // Present bare filename stem so users can rename cleanly without deleting compound extensions.
+        const picked = await save({
+          defaultPath: stemOnly,
+          filters: [{ name: meta.filterLabel, extensions: ['json'] }],
         });
-        if (!path) return { ok: false };
-        await invoke('save_show_file', { path, json });
-        return { ok: true, path };
+        if (!picked) return { ok: false };
+        const finalPath = ensureSplitExtension(picked, meta.ext);
+        if (finalPath !== picked) {
+          const exists = await invoke<boolean>('check_audio_file_exists', { path: finalPath });
+          if (exists) {
+            const overwrite = await confirm(`檔案「${finalPath}」已存在，確定要覆蓋嗎？`, {
+              title: '覆蓋檔案確認',
+              kind: 'warning',
+              okLabel: '覆蓋',
+              cancelLabel: '取消',
+            });
+            if (!overwrite) return { ok: false };
+          }
+        }
+        await invoke('save_show_file', { path: finalPath, json });
+        sendCommand({ type: 'clearDirty', kind });
+        return { ok: true, path: finalPath };
       }
       const res = await fetch(`${apiBase}/api/export/${kind}`);
       if (!res.ok) throw new Error('匯出檔案失敗');
       json = await res.text();
+      const downloadName = `${stemOnly}${meta.ext}`;
       const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = defaultName;
+      a.download = downloadName;
       a.click();
       URL.revokeObjectURL(url);
-      return { ok: true, path: defaultName };
+      sendCommand({ type: 'clearDirty', kind });
+      return { ok: true, path: downloadName };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -220,6 +283,12 @@ export function createConsoleConnection(
     json: string,
   ): Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }> => {
     try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const snap = await invoke<ConsoleSnapshot>('import_any_json', { json });
+        emitSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
       const res = await fetch(`${apiBase}/api/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -230,7 +299,7 @@ export function createConsoleConnection(
         return { ok: false, error: body.error ?? '檔案格式驗證失敗' };
       }
       const snap = body as ConsoleSnapshot;
-      callbacks.onSnapshot(snap);
+      emitSnapshot(snap);
       return { ok: true, snapshot: snap };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -243,7 +312,7 @@ export function createConsoleConnection(
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const snap = await invoke<ConsoleSnapshot>('load_project_file', { path });
-      callbacks.onSnapshot(snap);
+      emitSnapshot(snap);
       return { ok: true, snapshot: snap };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

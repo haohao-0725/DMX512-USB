@@ -4,6 +4,7 @@ interface HoldButtonProps {
   label: string;
   holdingLabel?: string;
   holdMs?: number;
+  size?: 'md' | 'sm' | 'xs';
   onConfirm: () => void;
   className?: string;
   icon?: React.ReactNode;
@@ -16,6 +17,7 @@ export function HoldButton({
   label,
   holdingLabel = '按住確認中',
   holdMs = 700,
+  size = 'md',
   onConfirm,
   className = '',
   icon,
@@ -57,6 +59,13 @@ export function HoldButton({
     rafRef.current = requestAnimationFrame(tick);
   };
 
+  const sizeClass =
+    size === 'xs'
+      ? 'h-7 min-h-[28px] px-2.5 text-[11px] rounded-md'
+      : size === 'sm'
+        ? 'h-8 min-h-[32px] px-3 text-xs rounded-lg'
+        : 'min-h-[40px] px-4 text-sm rounded-lg';
+
   return (
     <button
       type="button"
@@ -65,13 +74,13 @@ export function HoldButton({
       onPointerCancel={stop}
       onPointerLeave={stop}
       style={{ touchAction: 'none' }}
-      className={`relative overflow-hidden select-none rounded-lg border border-[rgba(237,237,237,0.12)] bg-[#232325] text-[#ededed] hover:bg-[#2b2b2e] transition-colors text-sm font-medium min-h-[40px] px-4 inline-flex items-center justify-center gap-2 cursor-pointer ${className}`}
+      className={`relative overflow-hidden select-none border border-[rgba(237,237,237,0.12)] bg-[#232325] text-[#ededed] hover:bg-[#2b2b2e] transition-colors font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${sizeClass} ${className}`}
     >
       <span
         className="pointer-events-none absolute inset-y-0 left-0 bg-[rgba(229,72,77,0.32)]"
         style={{ width: `${progress * 100}%` }}
       />
-      <span className="relative inline-flex items-center gap-2">
+      <span className="relative inline-flex items-center gap-1.5 whitespace-nowrap">
         {icon}
         {progress > 0 ? holdingLabel : label}
       </span>

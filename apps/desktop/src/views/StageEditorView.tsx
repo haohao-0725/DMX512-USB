@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Plus, Save, Trash2 } from 'lucide-react';
-import type { ConsoleConnection } from '../client';
+import { useRef, useState } from 'react';
+import { FolderOpen, Plus, Save, Trash2 } from 'lucide-react';
+import { isTauriRuntime, type ConsoleConnection } from '../client';
+import { NumericInput } from '../components/NumericInput';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import type {
   ConsoleSnapshot,
@@ -26,6 +27,7 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
   const { stage, show, outputChannels } = snapshot.engine;
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>(show.patch[0]?.id ?? '');
   const [notice, setNotice] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const selectedFixture =
     show.patch.find((p) => p.id === selectedFixtureId) ?? show.patch[0] ?? null;
@@ -116,6 +118,27 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
     else if (res.error) setNotice(res.error);
   };
 
+  const handleImportStage = async () => {
+    setNotice(null);
+    if (isTauriRuntime()) {
+      const res = await connection.loadProjectFileWithDialog();
+      if (res.ok) setNotice('已匯入 3D 舞台場景檔。');
+      else if (res.error) setNotice(res.error);
+      return;
+    }
+    importInputRef.current?.click();
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const res = await connection.importAnyText(text);
+    if (res.ok) setNotice(`已匯入：${file.name}`);
+    else setNotice(res.error ?? '匯入 3D 場景失敗。');
+    e.target.value = '';
+  };
+
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1600px] mx-auto w-full">
       <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -136,14 +159,31 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
             套用：雙層 Truss
           </button>
         </div>
-        <button
-          type="button"
-          onClick={handleSaveStage}
-          className="h-8 px-3 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Save size={14} strokeWidth={1.5} />
-          另存 3D 場景（.dmxstage.json）
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleImportStage()}
+            className="h-8 px-3 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#ededed] text-xs inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+          >
+            <FolderOpen size={14} strokeWidth={1.5} />
+            匯入 3D 場景
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={(e) => void handleImportFileChange(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={handleSaveStage}
+            className="h-8 px-3 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Save size={14} strokeWidth={1.5} />
+            另存 3D 場景（.dmxstage.json）
+          </button>
+        </div>
       </div>
 
       {notice ? (
@@ -227,15 +267,23 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                         { key: 'y', label: '高度 Y (m)', min: 0.1, max: 6.5, step: 0.1 },
                         { key: 'z', label: '前後位置 Z (m)', min: -5, max: 5, step: 0.1 },
                         { key: 'yawDeg', label: '水平轉角 Yaw (°)', min: -180, max: 180, step: 2 },
-                        { key: 'pitchDeg', label: '俯仰角 Pitch (°)', min: -90, max: 90, step: 2 },
+                        { key: 'pitchDeg', label: '俯仰角 Pitch (°)', min: -180, max: 180, step: 2 },
                       ] as const
                     ).map((field) => (
-                      <label key={field.key} className="flex flex-col gap-1">
-                        <div className="flex justify-between">
+                      <div key={field.key} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-[#a1a1a6]">{field.label}</span>
-                          <span className="font-mono-num text-[#ededed]">
-                            {placement[field.key].toFixed(field.step < 1 ? 1 : 0)}
-                          </span>
+                          <NumericInput
+                            value={placement[field.key]}
+                            min={field.min}
+                            max={field.max}
+                            step={field.step}
+                            decimals={field.step < 1 ? 1 : 0}
+                            ariaLabel={field.label}
+                            title={field.label}
+                            className="w-20"
+                            onCommit={(next) => updatePlacement({ [field.key]: next })}
+                          />
                         </div>
                         <input
                           type="range"
@@ -244,10 +292,23 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                           step={field.step}
                           value={placement[field.key]}
                           onChange={(e) => updatePlacement({ [field.key]: Number(e.target.value) })}
+                          onWheel={(e) => {
+                            e.preventDefault();
+                            const mult = e.shiftKey ? 5 : 1;
+                            const delta = e.deltaY < 0 ? field.step * mult : -field.step * mult;
+                            const next = Math.max(
+                              field.min,
+                              Math.min(field.max, Number((placement[field.key] + delta).toFixed(field.step < 1 ? 1 : 0))),
+                            );
+                            updatePlacement({ [field.key]: next });
+                          }}
                           className="w-full accent-[#d9922e] cursor-pointer"
                         />
-                      </label>
+                      </div>
                     ))}
+                    <p className="text-[11px] text-[#85858b]">
+                      提示：高度設為 0.1–0.3 m 並將 Pitch 設為 ±180°，即可模擬地板往上打的光束；滑桿與數值框皆支援滾輪微調（按住 Shift 為 5×）。
+                    </p>
                   </div>
                 ) : null}
               </>
@@ -303,17 +364,20 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
                     ).map((f) => (
                       <label key={f.key} className="flex flex-col gap-0.5 text-[#85858b]">
                         <span>{f.label}</span>
-                        <input
-                          type="number"
-                          step={f.step}
+                        <NumericInput
                           value={sup[f.key]}
-                          onChange={(e) =>
+                          min={f.key === 'height' || f.key === 'width' ? 0.1 : -12}
+                          max={12}
+                          step={f.step}
+                          decimals={1}
+                          ariaLabel={`${sup.name} ${f.label}`}
+                          title={`${sup.name} ${f.label}`}
+                          onCommit={(next) =>
                             onCommand({
                               type: 'upsertStageSupport',
-                              support: { ...sup, [f.key]: Number(e.target.value) },
+                              support: { ...sup, [f.key]: next },
                             })
                           }
-                          className="h-7 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
                         />
                       </label>
                     ))}

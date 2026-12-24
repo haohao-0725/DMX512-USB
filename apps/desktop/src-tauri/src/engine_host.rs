@@ -77,6 +77,7 @@ fn build_engine_tick(eng: &EngineState) -> EngineTick {
         auto_fade_enabled: s.auto_fade_enabled,
         auto_fade_ms: s.auto_fade_ms,
         active_scene_id: s.active_scene_id,
+        active_overlay_scene_ids: s.active_overlay_scene_ids,
         active_chase_id: s.active_chase_id,
         chase_step_index: s.chase_step_index,
         chase_interval_ms: s.chase_interval_ms,

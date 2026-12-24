@@ -4,7 +4,7 @@ use crate::address::{CoreError, DmxAddress, UniverseId, UNIVERSE_LEN};
 use crate::files::{PatchFile, TimelineFile};
 use crate::fixture::{ChannelRole, FixtureDefinition};
 use crate::merger::{Fade, MergeLayer, MergeMode, Merger};
-use crate::show::{Chase, FixtureGroup, PatchedFixture, Scene, SceneValue, ShowFile};
+use crate::show::{Chase, FixtureGroup, PatchedFixture, Scene, SceneKind, SceneValue, ShowFile};
 use crate::stage::{FixturePlacement, StageLayout, StageSupport};
 use crate::timeline::{
     evaluate_fx_layers, format_timecode, Cue, FxConfig, TimeSource, TimecodeFps, TimelineScope,
@@ -22,6 +22,8 @@ pub struct EngineSnapshot {
     pub auto_fade_enabled: bool,
     pub auto_fade_ms: u64,
     pub active_scene_id: Option<String>,
+    #[serde(default)]
+    pub active_overlay_scene_ids: Vec<String>,
     pub active_chase_id: Option<String>,
     pub chase_step_index: usize,
     pub chase_interval_ms: Option<u64>,
@@ -62,6 +64,7 @@ pub struct EngineState {
     merger: Merger,
     playback: MergeLayer,
     fx_layer: MergeLayer,
+    overlay: MergeLayer,
     programmer: MergeLayer,
     programmer_targets: [Option<u8>; UNIVERSE_LEN],
     programmer_actual: [Option<f32>; UNIVERSE_LEN],
@@ -71,6 +74,7 @@ pub struct EngineState {
     last_tick_ms: Option<u64>,
     group_levels: BTreeMap<String, u8>,
     active_scene_id: Option<String>,
+    active_overlay_scene_ids: Vec<String>,
     active_chase_id: Option<String>,
     chase_step_index: usize,
     chase_last_step_ms: u64,
@@ -104,6 +108,7 @@ impl EngineState {
             merger: Merger::new(),
             playback: MergeLayer::new("playback", 10),
             fx_layer: MergeLayer::new("fx", 20),
+            overlay: MergeLayer::new("overlay", 40),
             programmer: MergeLayer::new("programmer", 50),
             programmer_targets: [None; UNIVERSE_LEN],
             programmer_actual: [None; UNIVERSE_LEN],
@@ -113,6 +118,7 @@ impl EngineState {
             last_tick_ms: None,
             group_levels: BTreeMap::new(),
             active_scene_id: None,
+            active_overlay_scene_ids: Vec::new(),
             active_chase_id: None,
             chase_step_index: 0,
             chase_last_step_ms: 0,
@@ -555,12 +561,14 @@ impl EngineState {
         self.recompute_frame();
     }
 
-    /// Releases all active scenes, chases, fades, pending cues, and dynamic FX.
+    /// Releases all active scenes, overlays, chases, fades, pending cues, and dynamic FX.
     pub fn release_playback(&mut self) {
         self.playback.clear();
         self.fx_layer.clear();
+        self.overlay.clear();
         self.active_fades.clear();
         self.active_scene_id = None;
+        self.active_overlay_scene_ids.clear();
         self.active_chase_id = None;
         self.active_fx_layers = None;
         self.fx_fade_window = None;
@@ -568,6 +576,25 @@ impl EngineState {
         self.pending_cue = None;
         self.active_cue_id = None;
         self.recompute_frame();
+    }
+
+    fn rebuild_overlay_layer(&mut self) {
+        self.overlay.clear();
+        let active_ids = self.active_overlay_scene_ids.clone();
+        for sid in active_ids {
+            if let Some(scene) = self.show.find_scene(&sid) {
+                for sv in &scene.values {
+                    if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
+                        if let Ok(addr) = patched.channel_address(sv.channel_offset) {
+                            self.overlay.set(addr, sv.value);
+                        }
+                    }
+                }
+                for rv in &scene.raw_values {
+                    self.overlay.set(rv.address, rv.value);
+                }
+            }
+        }
     }
 
     // ---- Custom Groups & Scenes CRUD ----
@@ -588,7 +615,17 @@ impl EngineState {
     }
 
     pub fn upsert_scene(&mut self, scene: Scene) -> Result<(), CoreError> {
+        let sid = scene.id.clone();
+        let is_overlay = scene.kind == SceneKind::Overlay;
         self.show.upsert_scene(scene)?;
+        if is_overlay && self.active_overlay_scene_ids.iter().any(|x| x == &sid) {
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        } else if !is_overlay {
+            self.active_overlay_scene_ids.retain(|x| x != &sid);
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        }
         self.dirty_patch = true;
         Ok(())
     }
@@ -597,7 +634,13 @@ impl EngineState {
         if self.active_scene_id.as_deref() == Some(scene_id) {
             self.active_scene_id = None;
         }
+        let had_overlay = self.active_overlay_scene_ids.iter().any(|x| x == scene_id);
+        self.active_overlay_scene_ids.retain(|x| x != scene_id);
         self.show.delete_scene(scene_id)?;
+        if had_overlay {
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+        }
         self.dirty_patch = true;
         Ok(())
     }
@@ -647,6 +690,7 @@ impl EngineState {
         let scene = Scene {
             id,
             name,
+            kind: SceneKind::Full,
             color_hint,
             color_hint_2,
             fade_ms,
@@ -669,17 +713,47 @@ impl EngineState {
             .find_scene(scene_id)
             .ok_or_else(|| CoreError::SceneNotFound(scene_id.to_string()))?
             .clone();
+
+        // Partial/overlay scenes toggle on/off independently and only override their explicit channels.
+        if scene.kind == SceneKind::Overlay {
+            if let Some(pos) = self.active_overlay_scene_ids.iter().position(|id| id == &scene.id) {
+                self.active_overlay_scene_ids.remove(pos);
+            } else {
+                // Yield manual programmer overrides only on channels touched by this overlay.
+                for sv in &scene.values {
+                    if let Some(patched) = self.show.find_patched(&sv.fixture_id) {
+                        if let Ok(addr) = patched.channel_address(sv.channel_offset) {
+                            self.programmer.clear_channel(addr);
+                            self.programmer_targets[addr.index()] = None;
+                            self.programmer_actual[addr.index()] = None;
+                        }
+                    }
+                }
+                for rv in &scene.raw_values {
+                    self.programmer.clear_channel(rv.address);
+                    self.programmer_targets[rv.address.index()] = None;
+                    self.programmer_actual[rv.address.index()] = None;
+                }
+                self.active_overlay_scene_ids.push(scene.id);
+            }
+            self.rebuild_overlay_layer();
+            self.recompute_frame();
+            return Ok(());
+        }
+
         self.active_chase_id = None;
         self.active_fx_layers = None;
         self.fx_fade_window = None;
         self.fx_layer.clear();
         self.pending_cue = None;
 
-        // If this is a zero/blackout scene (`all-off` or empty values), clear BOTH playback and programmer
+        // If this is a zero/blackout scene (`all-off` or empty values), clear playback, overlays, and programmer
         // so wash lights, pars, and moving heads all truly return to 0.
         if scene.id == "all-off" || (scene.values.is_empty() && scene.raw_values.is_empty()) {
             self.clear_programmer();
             self.playback.clear();
+            self.overlay.clear();
+            self.active_overlay_scene_ids.clear();
             self.active_fades.clear();
             self.active_scene_id = Some(scene.id);
             self.recompute_frame();
@@ -1258,10 +1332,10 @@ impl EngineState {
     }
 
     fn recompute_frame(&mut self) {
-        // Explicit programmer controls always override playback/FX so pulling a fader *down* works immediately.
+        // Explicit programmer controls win overall; overlay scenes override playback/FX on only their listed channels.
         self.current_frame = self
             .merger
-            .merge_with_programmer(&[&self.playback, &self.fx_layer], &self.programmer);
+            .merge_with_programmer(&[&self.playback, &self.fx_layer, &self.overlay], &self.programmer);
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
@@ -1282,6 +1356,7 @@ impl EngineState {
             auto_fade_enabled: self.auto_fade_enabled,
             auto_fade_ms: self.auto_fade_ms,
             active_scene_id: self.active_scene_id.clone(),
+            active_overlay_scene_ids: self.active_overlay_scene_ids.clone(),
             active_chase_id: self.active_chase_id.clone(),
             chase_step_index: self.chase_step_index,
             chase_interval_ms,
@@ -1594,6 +1669,61 @@ mod tests {
         let tl = TimelineFile::from_json(json).expect("legacy timeline must deserialize");
         assert_eq!(tl.scope.mode, crate::timeline::ScopeMode::All);
         assert_eq!(tl.cues[0].resolved_fx_layers().len(), 1);
+    }
+
+    #[test]
+    fn overlay_scene_toggles_only_listed_channels_without_changing_colors() {
+        use crate::show::RawChannelValue;
+        let clock = FakeClock::new(0);
+        let mut engine = EngineState::with_default_club_show();
+        engine.recall_scene("par-red", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(17).unwrap()), 255); // par-1 dim
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255); // par-1 red
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0); // par-1 strobe
+
+        engine
+            .upsert_scene(Scene {
+                id: "ov-strobe".to_string(),
+                name: "爆閃覆蓋".to_string(),
+                kind: SceneKind::Overlay,
+                color_hint: Some("#d9922e".to_string()),
+                color_hint_2: None,
+                fade_ms: 0,
+                values: vec![SceneValue {
+                    fixture_id: "par-1".to_string(),
+                    channel_offset: 6,
+                    value: 220,
+                }],
+                raw_values: vec![RawChannelValue {
+                    address: DmxAddress::new(2).unwrap(),
+                    value: 180,
+                }],
+            })
+            .unwrap();
+
+        // Toggle ON: strobe + raw ch 2 apply, red color untouched.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(18).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 220);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(2).unwrap()), 180);
+        assert_eq!(engine.snapshot().active_overlay_scene_ids, vec!["ov-strobe"]);
+
+        // Switching full color scene keeps overlay running.
+        engine.recall_scene("par-blue", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 220);
+
+        // Toggle OFF: returns strobe to 0 while keeping par-blue.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(20).unwrap()), 255);
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0);
+        assert!(engine.snapshot().active_overlay_scene_ids.is_empty());
+
+        // Toggle ON then recall all-off clears overlays completely.
+        engine.recall_scene("ov-strobe", clock.now_ms(), Some(0)).unwrap();
+        engine.recall_scene("all-off", clock.now_ms(), Some(0)).unwrap();
+        assert_eq!(engine.current_frame().get(DmxAddress::new(22).unwrap()), 0);
+        assert!(engine.snapshot().active_overlay_scene_ids.is_empty());
     }
 
     #[test]

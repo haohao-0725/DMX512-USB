@@ -101,9 +101,12 @@ export interface RawChannelValue {
   value: number;
 }
 
+export type SceneKind = 'full' | 'overlay';
+
 export interface Scene {
   id: string;
   name: string;
+  kind?: SceneKind;
   colorHint?: string;
   colorHint2?: string;
   fadeMs: number;
@@ -298,6 +301,7 @@ export interface EngineSnapshot {
   autoFadeEnabled: boolean;
   autoFadeMs: number;
   activeSceneId?: string;
+  activeOverlaySceneIds?: string[];
   activeChaseId?: string;
   chaseStepIndex: number;
   chaseIntervalMs?: number;
@@ -347,6 +351,7 @@ export interface EngineTick {
   autoFadeEnabled: boolean;
   autoFadeMs: number;
   activeSceneId?: string;
+  activeOverlaySceneIds?: string[];
   activeChaseId?: string;
   chaseStepIndex: number;
   chaseIntervalMs?: number;

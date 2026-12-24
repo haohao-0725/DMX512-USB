@@ -20,11 +20,50 @@ const COLOR_WHEEL_HEX: { max: number; hex: number }[] = [
   { max: 59, hex: 0xe08030 },
 ];
 
+const WASH_BASE_CONE_LEN = 5.0;
+const PAR_BASE_CONE_LEN = 5.0;
 const BEAM_BASE_CONE_LEN = 6.2;
+
+/** Builds a vertical alpha-falloff texture so volumetric light cones fade softly toward the floor. */
+function createBeamFalloffTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.62)');
+  grad.addColorStop(0.75, 'rgba(255,255,255,0.22)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 4, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Builds a soft radial gradient texture so floor pools blend naturally without sharp cutout rims. */
+function createFloorSpotTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.42, 'rgba(255,255,255,0.48)');
+  grad.addColorStop(0.78, 'rgba(255,255,255,0.12)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
 
 interface RigNode {
   patch: PatchedFixture;
   category: 'wash' | 'par' | 'moving-head' | 'other';
+  baseConeLen: number;
   coneMesh: THREE.Mesh;
   coneMat: THREE.MeshBasicMaterial;
   spotMesh: THREE.Mesh;
@@ -165,6 +204,9 @@ export function Stage3DPreview({
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
 
+    const beamFadeTex = createBeamFalloffTexture();
+    const spotFadeTex = createFloorSpotTexture();
+
     const rigNodesRef: { current: RigNode[] } = { current: [] };
 
     const disposeGroup = (group: THREE.Group) => {
@@ -193,30 +235,47 @@ export function Stage3DPreview({
     const tmpQuat = new THREE.Quaternion();
     const tmpDir = new THREE.Vector3();
 
-    /** Projects exact world-space ray of a fixture lens onto the stage floor (y = 0). */
+    /** Projects exact world-space ray of a fixture lens onto the stage floor (y = 0) and fits cone length & elliptical spot footprint. */
     const alignFloorSpot = (node: RigNode, showSpot: boolean, scaleCone: boolean) => {
       node.aimObject.updateWorldMatrix(true, false);
       node.aimObject.getWorldPosition(tmpOrigin);
       node.aimObject.getWorldQuaternion(tmpQuat);
       tmpDir.copy(LOCAL_BEAM_DIR).applyQuaternion(tmpQuat).normalize();
 
-      if (tmpDir.y < -0.05 && tmpOrigin.y > 0.05) {
+      if (tmpDir.y < -0.08 && tmpOrigin.y > 0.05) {
         const t = -tmpOrigin.y / tmpDir.y;
+        const clampedT = Math.min(t, 16);
         const hitX = tmpOrigin.x + tmpDir.x * t;
         const hitZ = tmpOrigin.z + tmpDir.z * t;
         const st = stageRef.current;
         const onFloor =
           t > 0 &&
           t < 24 &&
-          Math.abs(hitX) <= st.stageWidth / 2 + 1.2 &&
-          Math.abs(hitZ) <= st.stageDepth / 2 + 1.2;
+          Math.abs(hitX) <= st.stageWidth / 2 + 1.8 &&
+          Math.abs(hitZ) <= st.stageDepth / 2 + 1.8;
 
         if (scaleCone) {
-          node.coneMesh.scale.set(1, Math.max(0.2, Math.min(2.2, t / BEAM_BASE_CONE_LEN)), 1);
+          const lenScale = Math.max(0.2, Math.min(3.0, clampedT / node.baseConeLen));
+          if (node.category === 'moving-head') {
+            node.coneMesh.scale.set(1, lenScale, 1);
+          } else {
+            // Keep opening angle realistic while terminating flush on the floor plane.
+            const radScale = Math.max(0.55, Math.min(1.45, Math.sqrt(lenScale)));
+            node.coneMesh.scale.set(radScale, lenScale, radScale);
+          }
         }
         node.spotMesh.visible = onFloor && showSpot;
         if (onFloor) {
           node.spotMesh.position.set(hitX, 0.025, hitZ);
+          const horizLen = Math.hypot(tmpDir.x, tmpDir.z);
+          if (horizLen > 0.04) {
+            node.spotMesh.rotation.set(0, Math.atan2(tmpDir.x, tmpDir.z), 0);
+          } else {
+            node.spotMesh.rotation.set(0, 0, 0);
+          }
+          const stretchZ = Math.max(1, Math.min(2.2, 1 / Math.abs(tmpDir.y)));
+          const poolScale = node.category === 'moving-head' ? 1 : Math.max(0.7, Math.min(1.4, Math.sqrt(t / node.baseConeLen)));
+          node.spotMesh.scale.set(poolScale, 1, poolScale * stretchZ);
         }
         return onFloor;
       }
@@ -348,15 +407,15 @@ export function Stage3DPreview({
       }
 
       const placementMap = new Map(st.placements.map((pl) => [pl.fixtureId, pl]));
-      const washConeGeo = new THREE.ConeGeometry(1.3, 5.2, 18, 1, true);
-      washConeGeo.translate(0, -2.6, 0);
-      const parConeGeo = new THREE.ConeGeometry(1.0, 4.8, 16, 1, true);
-      parConeGeo.translate(0, -2.4, 0);
-      const beamConeGeo = new THREE.ConeGeometry(0.38, BEAM_BASE_CONE_LEN, 20, 1, true);
+      const washConeGeo = new THREE.ConeGeometry(0.95, WASH_BASE_CONE_LEN, 16, 1, true);
+      washConeGeo.translate(0, -WASH_BASE_CONE_LEN / 2, 0);
+      const parConeGeo = new THREE.ConeGeometry(0.82, PAR_BASE_CONE_LEN, 16, 1, true);
+      parConeGeo.translate(0, -PAR_BASE_CONE_LEN / 2, 0);
+      const beamConeGeo = new THREE.ConeGeometry(0.36, BEAM_BASE_CONE_LEN, 16, 1, true);
       beamConeGeo.translate(0, -BEAM_BASE_CONE_LEN / 2, 0);
       const boxGeo = new THREE.BoxGeometry(0.32, 0.24, 0.28);
       const lensDotGeo = new THREE.CircleGeometry(0.036, 12);
-      const floorSpotGeo = new THREE.CircleGeometry(0.95, 20).rotateX(-Math.PI / 2);
+      const floorSpotGeo = new THREE.CircleGeometry(0.95, 24).rotateX(-Math.PI / 2);
 
       pf.forEach((p, idx) => {
         const pl = placementMap.get(p.id) ?? {
@@ -406,6 +465,7 @@ export function Stage3DPreview({
 
           const coneMat = new THREE.MeshBasicMaterial({
             color: 0xf5f5f0,
+            map: beamFadeTex,
             transparent: true,
             opacity: 0,
             blending: THREE.AdditiveBlending,
@@ -427,13 +487,14 @@ export function Stage3DPreview({
 
           const spotMat = new THREE.MeshBasicMaterial({
             color: 0xf5f5f0,
+            map: spotFadeTex,
             transparent: true,
             opacity: 0,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           });
           const spotMesh = new THREE.Mesh(
-            new THREE.CircleGeometry(0.48, 16).rotateX(-Math.PI / 2),
+            new THREE.CircleGeometry(0.54, 20).rotateX(-Math.PI / 2),
             spotMat,
           );
           spotMesh.visible = false;
@@ -442,6 +503,7 @@ export function Stage3DPreview({
           rigNodesRef.current.push({
             patch: p,
             category: 'moving-head',
+            baseConeLen: BEAM_BASE_CONE_LEN,
             coneMesh,
             coneMat,
             spotMesh,
@@ -457,8 +519,10 @@ export function Stage3DPreview({
         } else {
           root.add(new THREE.Mesh(boxGeo, bodyMat));
           const coneGeo = cat === 'wash' ? washConeGeo : parConeGeo;
+          const baseConeLen = cat === 'wash' ? WASH_BASE_CONE_LEN : PAR_BASE_CONE_LEN;
           const coneMat = new THREE.MeshBasicMaterial({
             color: cat === 'wash' ? 0xeed298 : 0xffffff,
+            map: beamFadeTex,
             transparent: true,
             opacity: 0,
             blending: THREE.AdditiveBlending,
@@ -490,6 +554,7 @@ export function Stage3DPreview({
 
           const spotMat = new THREE.MeshBasicMaterial({
             color: cat === 'wash' ? 0xeed298 : 0xffffff,
+            map: spotFadeTex,
             transparent: true,
             opacity: 0,
             blending: THREE.AdditiveBlending,
@@ -502,6 +567,7 @@ export function Stage3DPreview({
           const staticNode: RigNode = {
             patch: p,
             category: cat,
+            baseConeLen,
             coneMesh,
             coneMat,
             spotMesh,
@@ -512,9 +578,9 @@ export function Stage3DPreview({
             lastVisualKey: '',
             lastAngleKey: '',
           };
-          // Precompute static floor projection once per layout rebuild instead of every frame.
+          // Precompute exact floor-fitted cone length & elliptical spot projection once per rebuild.
           root.updateMatrixWorld(true);
-          staticNode.staticOnFloor = alignFloorSpot(staticNode, false, false);
+          staticNode.staticOnFloor = alignFloorSpot(staticNode, false, true);
           rigNodesRef.current.push(staticNode);
         }
       });
@@ -554,8 +620,8 @@ export function Stage3DPreview({
           node.lastVisualKey = visualKey;
           const level = (dimRaw / 255) * gate;
           node.coneMesh.visible = level > 0.01;
-          node.coneMat.opacity = level * 0.34;
-          node.spotMat.opacity = level * 0.38;
+          node.coneMat.opacity = level * 0.24;
+          node.spotMat.opacity = level * 0.34;
           node.spotMesh.visible = node.staticOnFloor && level > 0.01;
           node.lensMats[0]?.color.setRGB(
             0.25 + level * 0.72,
@@ -591,9 +657,9 @@ export function Stage3DPreview({
           const eff = level * lum;
           node.coneMesh.visible = eff > 0.01;
           node.coneMat.color.setRGB(mr, mg, mb);
-          node.coneMat.opacity = eff * 0.36;
+          node.coneMat.opacity = eff * 0.26;
           node.spotMat.color.setRGB(mr, mg, mb);
-          node.spotMat.opacity = eff * 0.44;
+          node.spotMat.opacity = eff * 0.38;
           node.spotMesh.visible = node.staticOnFloor && eff > 0.01;
 
           if (node.lensMats.length === 4) {
@@ -662,6 +728,8 @@ export function Stage3DPreview({
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       disposeGroup(dynamicGroup);
+      beamFadeTex.dispose();
+      spotFadeTex.dispose();
       controls.dispose();
       renderer.dispose();
     };

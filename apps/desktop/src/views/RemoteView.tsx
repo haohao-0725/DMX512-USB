@@ -10,6 +10,7 @@ import {
   Plus,
   Square,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { HoldButton } from '../components/HoldButton';
@@ -799,31 +800,70 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
           ) : null}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-          {show.scenes.map((scene) => {
-            const active = snapshot.engine.activeSceneId === scene.id;
-            return (
-              <button
-                key={scene.id}
-                type="button"
-                onClick={() =>
-                  onCommand({
-                    type: 'recallScene',
-                    scene_id: scene.id,
-                    fade_ms: autoFadeEnabled ? autoFadeMs : scene.fadeMs,
-                  })
-                }
-                className={`min-h-[52px] px-4 rounded-lg border flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
-                    : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#ededed]'
-                }`}
-              >
-                <SceneSwatch color1={scene.colorHint} color2={scene.colorHint2} sizeClass="h-4 w-4" />
-                <span className="text-sm font-medium truncate">{scene.name}</span>
-              </button>
-            );
-          })}
+          {show.scenes
+            .filter((s) => s.kind !== 'overlay')
+            .map((scene) => {
+              const active = snapshot.engine.activeSceneId === scene.id;
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  onClick={() =>
+                    onCommand({
+                      type: 'recallScene',
+                      scene_id: scene.id,
+                      fade_ms: autoFadeEnabled ? autoFadeMs : scene.fadeMs,
+                    })
+                  }
+                  className={`min-h-[52px] px-4 rounded-lg border flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
+                      : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#ededed]'
+                  }`}
+                >
+                  <SceneSwatch color1={scene.colorHint} color2={scene.colorHint2} sizeClass="h-4 w-4" />
+                  <span className="text-sm font-medium truncate">{scene.name}</span>
+                </button>
+              );
+            })}
         </div>
+
+        {show.scenes.some((s) => s.kind === 'overlay') ? (
+          <div className="flex flex-col gap-2 pt-2 border-t border-[rgba(237,237,237,0.08)]">
+            <span className="text-xs text-[#85858b]">
+              局部覆蓋軌道（不影響目前顏色，可疊加／再點關閉）
+            </span>
+            <div className="flex flex-wrap gap-2.5">
+              {show.scenes
+                .filter((s) => s.kind === 'overlay')
+                .map((scene) => {
+                  const active = (snapshot.engine.activeOverlaySceneIds ?? []).includes(scene.id);
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        onCommand({ type: 'recallScene', scene_id: scene.id, fade_ms: 0 })
+                      }
+                      className={`min-h-[48px] px-4 rounded-full border border-dashed inline-flex items-center gap-2 text-sm font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[rgba(217,146,46,0.22)] border-solid border-[#d9922e] text-[#ededed]'
+                          : 'bg-[#141415] border-[rgba(56,189,248,0.5)] text-[#ededed]'
+                      }`}
+                    >
+                      <Zap
+                        size={16}
+                        strokeWidth={1.75}
+                        className={active ? 'text-[#d9922e]' : 'text-[#38bdf8]'}
+                      />
+                      <span>{scene.name}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section

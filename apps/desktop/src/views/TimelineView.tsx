@@ -89,7 +89,8 @@ export function TimelineView({
   const peaks = show.waveformPeaks ?? [];
   const displayedAudioName = audio.audioName ?? show.audioFileName ?? null;
 
-  // Add / Edit Cue form
+  // Add / Edit Cue form (hidden by default so replaying never accidentally creates a duplicate cue)
+  const [cueFormMode, setCueFormMode] = useState<'closed' | 'create' | 'edit'>('closed');
   const [editingCueId, setEditingCueId] = useState<string | null>(null);
   const [cueNumber, setCueNumber] = useState<string>('');
   const [cueName, setCueName] = useState('新 Cue');
@@ -355,6 +356,20 @@ export function TimelineView({
   };
 
   const resetCueForm = () => {
+    setCueFormMode('closed');
+    setEditingCueId(null);
+    setCueNumber('');
+    setCueName(`新 Cue ${show.cues.length + 1}`);
+    setCueMode('fx');
+    setFxLayers([makeDefaultFxLayer()]);
+    setCueTimeDirty(false);
+    setCueTimeSec((engine.timelinePositionMs / 1000).toFixed(1));
+    setCueFadeMs(400);
+    setCueDelayMs(0);
+  };
+
+  const openNewCueForm = () => {
+    setCueFormMode('create');
     setEditingCueId(null);
     setCueNumber('');
     setCueName(`新 Cue ${show.cues.length + 1}`);
@@ -367,6 +382,7 @@ export function TimelineView({
   };
 
   const handleEditCue = (cue: Cue) => {
+    setCueFormMode('edit');
     setEditingCueId(cue.id);
     setCueNumber(String(cue.number));
     setCueName(cue.name);
@@ -736,17 +752,27 @@ export function TimelineView({
 
         <section className="surface-card p-4 flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
-            <span className="font-mono-num text-xs text-[#85858b]">
-              {engine.activeFxLayers && engine.activeFxLayers.length > 0
-                ? `${engine.activeFxLayers.length} 層 FX 執行中`
-                : engine.activeFx
-                  ? `FX 執行中：${FX_KIND_LABELS[engine.activeFx.kind]}`
-                  : `${show.cues.length} 個 Cue`}
-            </span>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#ededed]">動態 Cue 燈表</h2>
+              <span className="font-mono-num text-xs text-[#85858b]">
+                {engine.activeFxLayers && engine.activeFxLayers.length > 0
+                  ? `${engine.activeFxLayers.length} 層 FX`
+                  : engine.activeFx
+                    ? FX_KIND_LABELS[engine.activeFx.kind]
+                    : `${show.cues.length} 個 Cue`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openNewCueForm}
+              className="h-7 px-2.5 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1 hover:bg-[#d8d8da] cursor-pointer"
+            >
+              <Plus size={13} strokeWidth={1.75} />
+              新增 Cue
+            </button>
           </div>
 
-          <div className="overflow-y-auto max-h-[250px]">
+          <div className={`overflow-y-auto ${cueFormMode === 'closed' ? 'max-h-[340px]' : 'max-h-[210px]'}`}>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[rgba(237,237,237,0.08)] text-[#85858b]">
@@ -834,6 +860,11 @@ export function TimelineView({
             </table>
           </div>
 
+          {cueFormMode === 'closed' ? (
+            <div className="border-t border-[rgba(237,237,237,0.08)] pt-2.5 text-[11px] text-[#85858b]">
+              點選各 Cue 右側的鉛筆圖示進行編輯，或按右上角「＋ 新增 Cue」在目前播放位置建立新 Cue。
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmitCue}
             onKeyDown={(e) => {
@@ -843,8 +874,28 @@ export function TimelineView({
                 e.stopPropagation();
               }
             }}
-            className="flex flex-col gap-2 border-t border-[rgba(237,237,237,0.08)] pt-3 text-xs"
+            className={`flex flex-col gap-2 border-t pt-3 text-xs ${
+              cueFormMode === 'edit' ? 'border-[rgba(217,146,46,0.45)]' : 'border-[rgba(237,237,237,0.08)]'
+            }`}
           >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  cueFormMode === 'edit' ? 'text-[#d9922e]' : 'text-[#a1a1a6]'
+                }`}
+              >
+                {cueFormMode === 'edit'
+                  ? `正在編輯 Cue ${cueNumber}：${cueName}`
+                  : '新增 Cue（預設放在目前播放位置）'}
+              </span>
+              <button
+                type="button"
+                onClick={resetCueForm}
+                className="text-[11px] text-[#85858b] hover:text-[#ededed] cursor-pointer"
+              >
+                關閉
+              </button>
+            </div>
             <div className="grid grid-cols-[1fr_92px_68px_68px] gap-1.5">
               <input
                 value={cueName}
@@ -944,25 +995,24 @@ export function TimelineView({
                 />
               </label>
               <div className="flex items-center gap-1.5">
-                {editingCueId ? (
-                  <button
-                    type="button"
-                    onClick={resetCueForm}
-                    className="h-8 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
-                  >
-                    取消編輯
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={resetCueForm}
+                  className="h-8 px-2.5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
+                >
+                  取消
+                </button>
                 <button
                   type="submit"
                   className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus size={14} strokeWidth={1.5} />
-                  {editingCueId ? '更新 Cue' : '加入 Cue'}
+                  {cueFormMode === 'edit' ? '儲存變更' : '加入 Cue'}
                 </button>
               </div>
             </div>
           </form>
+          )}
         </section>
       </div>
 

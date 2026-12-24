@@ -25,7 +25,7 @@ pub use fixture::{
 };
 pub use merger::{Fade, MergeLayer, MergeMode, Merger};
 pub use show::{
-    Chase, FixtureGroup, PatchedFixture, RawChannelValue, Scene, SceneValue, ShowFile,
+    Chase, FixtureGroup, PatchedFixture, RawChannelValue, Scene, SceneKind, SceneValue, ShowFile,
     SHOW_SCHEMA_VERSION,
 };
 pub use stage::{

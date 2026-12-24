@@ -213,6 +213,8 @@ pub struct EngineTick {
     pub auto_fade_enabled: bool,
     pub auto_fade_ms: u64,
     pub active_scene_id: Option<String>,
+    #[serde(default)]
+    pub active_overlay_scene_ids: Vec<String>,
     pub active_chase_id: Option<String>,
     pub chase_step_index: usize,
     pub chase_interval_ms: Option<u64>,

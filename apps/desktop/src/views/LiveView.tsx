@@ -1,5 +1,17 @@
 import { useRef, useState } from 'react';
-import { Box, Camera, Palette, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
+import {
+  Box,
+  Camera,
+  PanelRight,
+  PanelTop,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  Unlink,
+  Zap,
+  Palette,
+} from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
 import { NumericInput } from '../components/NumericInput';
@@ -15,7 +27,29 @@ import {
   type DisplayUnit,
   type EngineCommand,
   type FixtureGroup,
+  type RawChannelValue,
+  type Scene,
+  type SceneValue,
 } from '../types';
+
+type Stage3DLayoutMode = 'hidden' | 'top' | 'side';
+const STAGE_3D_LAYOUT_KEY = 'dmx512usb-live-3d-layout';
+
+function parseRawChannelSpec(raw: string): RawChannelValue[] {
+  const out: RawChannelValue[] = [];
+  for (const part of raw.split(/[,，;\s]+/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^(\d+)\s*[:=]\s*(\d+)$/);
+    if (!match) continue;
+    const address = Number(match[1]);
+    const value = Number(match[2]);
+    if (address >= 1 && address <= 512 && value >= 0 && value <= 255) {
+      out.push({ address, value });
+    }
+  }
+  return out;
+}
 
 interface LiveViewProps {
   snapshot: ConsoleSnapshot;
@@ -56,7 +90,22 @@ function roleColor(role: ChannelRole): string {
 export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const { engine } = snapshot;
   const { show, outputChannels, stage } = engine;
-  const [show3D, setShow3D] = useState(false);
+  const [stage3DMode, setStage3DMode] = useState<Stage3DLayoutMode>(() => {
+    try {
+      const saved = localStorage.getItem(STAGE_3D_LAYOUT_KEY);
+      return saved === 'top' || saved === 'side' ? saved : 'hidden';
+    } catch {
+      return 'hidden';
+    }
+  });
+  const setStage3DModePersist = (mode: Stage3DLayoutMode) => {
+    setStage3DMode(mode);
+    try {
+      localStorage.setItem(STAGE_3D_LAYOUT_KEY, mode);
+    } catch {
+      // Ignore storage restrictions.
+    }
+  };
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedFixtureIds, setSelectedFixtureIds] = useState<string[]>(() =>
     show.patch[8] ? [show.patch[8].id] : show.patch[0] ? [show.patch[0].id] : [],
@@ -72,13 +121,17 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const [grpRole, setGrpRole] = useState<ChannelRole>('dimmer');
   const [grpFixtureIds, setGrpFixtureIds] = useState<string[]>([]);
 
-  // Custom scene capture state (single or dual color tag)
+  // Custom scene / overlay editor state (single or dual color tag)
   const [showSceneEditor, setShowSceneEditor] = useState(false);
+  const [sceneEditorKind, setSceneEditorKind] = useState<'full' | 'overlay'>('full');
   const [sceneName, setSceneName] = useState('自訂場景 1');
   const [sceneColor, setSceneColor] = useState('#d9922e');
   const [sceneDualColor, setSceneDualColor] = useState(false);
   const [sceneColor2, setSceneColor2] = useState('#3b7ddd');
   const [sceneFadeMs, setSceneFadeMs] = useState(0);
+  const [overlayFixtureIds, setOverlayFixtureIds] = useState<string[]>([]);
+  const [overlayOffsets, setOverlayOffsets] = useState<Record<number, { enabled: boolean; value: number }>>({});
+  const [overlayRawSpec, setOverlayRawSpec] = useState('');
 
   // Custom chase editor state
   const [showChaseEditor, setShowChaseEditor] = useState(false);
@@ -189,6 +242,41 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const handleCaptureScene = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sceneName.trim()) return;
+    if (sceneEditorKind === 'overlay') {
+      const values: SceneValue[] = [];
+      for (const fid of overlayFixtureIds) {
+        const pf = show.patch.find((p) => p.id === fid);
+        if (!pf) continue;
+        for (const [offStr, cfg] of Object.entries(overlayOffsets)) {
+          const offset = Number(offStr);
+          if (cfg.enabled && offset >= 1 && offset <= pf.channelCount) {
+            values.push({
+              fixtureId: fid,
+              channelOffset: offset,
+              value: Math.max(0, Math.min(255, Math.round(cfg.value))),
+            });
+          }
+        }
+      }
+      const rawValues = parseRawChannelSpec(overlayRawSpec);
+      if (values.length === 0 && rawValues.length === 0) return;
+      const scene: Scene = {
+        id: `ov-${Date.now()}`,
+        name: sceneName.trim(),
+        kind: 'overlay',
+        colorHint: sceneColor,
+        colorHint2: sceneDualColor ? sceneColor2 : undefined,
+        fadeMs: 0,
+        values,
+        rawValues: rawValues.length > 0 ? rawValues : undefined,
+      };
+      onCommand({ type: 'upsertScene', scene });
+      setSceneName(`局部覆蓋 ${show.scenes.filter((s) => s.kind === 'overlay').length + 2}`);
+      setOverlayOffsets({});
+      setOverlayRawSpec('');
+      setShowSceneEditor(false);
+      return;
+    }
     onCommand({
       type: 'captureScene',
       id: `scene-${Date.now()}`,
@@ -200,6 +288,40 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
     setSceneName(`自訂場景 ${show.scenes.length + 1}`);
     setShowSceneEditor(false);
   };
+
+  const openSceneEditor = (kind: 'full' | 'overlay') => {
+    if (showSceneEditor && sceneEditorKind === kind) {
+      setShowSceneEditor(false);
+      return;
+    }
+    setSceneEditorKind(kind);
+    if (kind === 'overlay') {
+      const targetIds = activeSelected.length > 0 ? activeSelected : [];
+      setOverlayFixtureIds(targetIds);
+      setSceneName(`局部覆蓋 ${show.scenes.filter((s) => s.kind === 'overlay').length + 1}`);
+      setSceneColor('#38bdf8');
+      setOverlayRawSpec('');
+      // Pre-fill channel offset rows from primary fixture (strobe defaults to 220 for instant bump setup).
+      const initOffsets: Record<number, { enabled: boolean; value: number }> = {};
+      if (primaryMode && primaryFixture) {
+        for (const ch of primaryMode.channels) {
+          const cur = outputChannels[primaryFixture.address - 1 + ch.index - 1] ?? 0;
+          initOffsets[ch.index] = {
+            enabled: false,
+            value: ch.role === 'strobe' ? 220 : cur > 0 ? cur : 255,
+          };
+        }
+      }
+      setOverlayOffsets(initOffsets);
+    } else {
+      setSceneName(`自訂場景 ${show.scenes.filter((s) => s.kind !== 'overlay').length + 1}`);
+    }
+    setShowSceneEditor(true);
+  };
+
+  const fullScenes = show.scenes.filter((s) => s.kind !== 'overlay');
+  const overlayScenes = show.scenes.filter((s) => s.kind === 'overlay');
+  const activeOverlayIds = engine.activeOverlaySceneIds ?? [];
 
   const handleSaveChase = (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,21 +416,49 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
           ) : null}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShow3D((v) => !v)}
-          className={`h-8 px-3 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-            show3D
-              ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
-              : 'bg-[#19191b] border-[rgba(237,237,237,0.1)] text-[#a1a1a6] hover:text-[#ededed]'
-          }`}
-        >
-          <Box size={14} strokeWidth={1.5} />
-          {show3D ? '隱藏 3D 舞台' : '展開 3D 舞台預覽'}
-        </button>
+        <div className="inline-flex items-center rounded-lg bg-[#19191b] border border-[rgba(237,237,237,0.1)] p-0.5 gap-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setStage3DModePersist('hidden')}
+            className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
+              stage3DMode === 'hidden'
+                ? 'bg-[#232325] text-[#ededed] border border-[rgba(237,237,237,0.14)]'
+                : 'text-[#85858b] hover:text-[#ededed] border border-transparent'
+            }`}
+          >
+            <Box size={13} strokeWidth={1.5} />
+            隱藏 3D
+          </button>
+          <button
+            type="button"
+            onClick={() => setStage3DModePersist('top')}
+            className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
+              stage3DMode === 'top'
+                ? 'bg-[#232325] text-[#ededed] border border-[#d9922e]'
+                : 'text-[#85858b] hover:text-[#ededed] border border-transparent'
+            }`}
+            title="在上方橫幅展開 3D 舞台"
+          >
+            <PanelTop size={13} strokeWidth={1.5} />
+            上方橫幅
+          </button>
+          <button
+            type="button"
+            onClick={() => setStage3DModePersist('side')}
+            className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors ${
+              stage3DMode === 'side'
+                ? 'bg-[#232325] text-[#ededed] border-[#d9922e] border'
+                : 'text-[#85858b] hover:text-[#ededed] border border-transparent'
+            }`}
+            title="固定在右側邊欄，方便一邊拉滑桿一邊對位 3D 燈光"
+          >
+            <PanelRight size={13} strokeWidth={1.5} />
+            側邊欄對位
+          </button>
+        </div>
       </div>
 
-      {show3D ? (
+      {stage3DMode === 'top' ? (
         <Stage3DPreview
           stage={stage}
           patch={show.patch}
@@ -318,18 +468,32 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
         />
       ) : null}
 
-      <FixturePreviewStrip
-        patch={show.patch}
-        library={show.fixtureLibrary}
-        channels={outputChannels}
-        selectedFixtureIds={activeSelected}
-        multiSelectMode={multiSelectMode}
-        onToggleMultiMode={() => setMultiSelectMode((v) => !v)}
-        onSelectFixture={handleSelectFixture}
-        onSetSelection={setSelectedFixtureIds}
-      />
+      <div
+        className={
+          stage3DMode === 'side'
+            ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start'
+            : 'flex flex-col gap-4'
+        }
+      >
+        <div className="flex flex-col gap-4 min-w-0">
+          <FixturePreviewStrip
+            patch={show.patch}
+            library={show.fixtureLibrary}
+            channels={outputChannels}
+            selectedFixtureIds={activeSelected}
+            multiSelectMode={multiSelectMode}
+            onToggleMultiMode={() => setMultiSelectMode((v) => !v)}
+            onSelectFixture={handleSelectFixture}
+            onSetSelection={setSelectedFixtureIds}
+          />
 
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(360px,1fr)] gap-4">
+          <div
+            className={
+              stage3DMode === 'side'
+                ? 'flex flex-col gap-4 min-w-0'
+                : 'grid grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(360px,1fr)] gap-4'
+            }
+          >
         {/* Left: Custom Group faders & Multi-fixture detail faders */}
         <div className="flex flex-col gap-4 min-w-0">
           <section className="surface-card p-4 flex flex-col gap-3">
@@ -622,14 +786,31 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                   </span>
                 ) : null}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setShowSceneEditor((v) => !v)}
-                  className="h-9 px-2.5 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1 cursor-pointer"
+                  onClick={() => openSceneEditor('full')}
+                  className={`h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1 cursor-pointer ${
+                    showSceneEditor && sceneEditorKind === 'full'
+                      ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
+                      : 'bg-[#232325] border-[rgba(237,237,237,0.12)] text-[#ededed]'
+                  }`}
                 >
-                  <Camera size={14} strokeWidth={1.5} />
-                  {showSceneEditor ? '收合' : '擷取新場景'}
+                  <Camera size={13} strokeWidth={1.5} />
+                  擷取場景
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSceneEditor('overlay')}
+                  className={`h-8 px-2.5 rounded-full border border-dashed text-xs inline-flex items-center gap-1 cursor-pointer ${
+                    showSceneEditor && sceneEditorKind === 'overlay'
+                      ? 'bg-[rgba(56,189,248,0.16)] border-[#38bdf8] text-[#ededed]'
+                      : 'bg-[#141415] border-[rgba(56,189,248,0.45)] text-[#38bdf8] hover:text-[#ededed]'
+                  }`}
+                  title="建立只覆蓋指定軌道（如閃爍或特定通道）的疊加按鈕，不會改變目前顏色"
+                >
+                  <Zap size={13} strokeWidth={1.5} />
+                  局部覆蓋
                 </button>
               </div>
             </div>
@@ -637,31 +818,189 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             {showSceneEditor ? (
               <form
                 onSubmit={handleCaptureScene}
-                className="rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-3 flex flex-col gap-2 text-xs"
+                className={`rounded-lg bg-[#141415] border p-3 flex flex-col gap-2.5 text-xs ${
+                  sceneEditorKind === 'overlay'
+                    ? 'border-dashed border-[rgba(56,189,248,0.5)]'
+                    : 'border-[rgba(237,237,237,0.08)]'
+                }`}
               >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={sceneEditorKind === 'overlay' ? 'text-[#38bdf8] font-medium' : 'text-[#a1a1a6] font-medium'}>
+                    {sceneEditorKind === 'overlay'
+                      ? '新增局部覆蓋按鈕（只覆蓋勾選的軌道／指定通道，再點一次可關閉）'
+                      : '擷取目前全場狀態為一般場景'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSceneEditor(false)}
+                    className="text-[11px] text-[#85858b] hover:text-[#ededed] cursor-pointer"
+                  >
+                    收合
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-[1fr_76px_auto] gap-2 items-center">
                   <input
-                    placeholder="場景名稱"
+                    placeholder={sceneEditorKind === 'overlay' ? '如：彩燈爆閃' : '場景名稱'}
                     value={sceneName}
                     onChange={(e) => setSceneName(e.target.value)}
                     className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
                     required
                   />
-                  <NumericInput
-                    value={sceneFadeMs}
-                    min={0}
-                    step={100}
-                    decimals={0}
-                    title="預設淡入 ms"
-                    onCommit={setSceneFadeMs}
-                  />
+                  {sceneEditorKind === 'full' ? (
+                    <NumericInput
+                      value={sceneFadeMs}
+                      min={0}
+                      step={100}
+                      decimals={0}
+                      title="預設淡入 ms"
+                      onCommit={setSceneFadeMs}
+                    />
+                  ) : (
+                    <span className="text-[11px] text-[#85858b] text-center">即時疊加</span>
+                  )}
                   <button
                     type="submit"
                     className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer"
                   >
-                    存成場景
+                    {sceneEditorKind === 'overlay' ? '建立覆蓋鈕' : '存成場景'}
                   </button>
                 </div>
+
+                {sceneEditorKind === 'overlay' ? (
+                  <div className="flex flex-col gap-2 pt-1 border-t border-[rgba(237,237,237,0.06)]">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[#85858b] mr-1">目標燈具：</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOverlayFixtureIds(
+                            show.patch
+                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'par')
+                              .map((p) => p.id),
+                          )
+                        }
+                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
+                      >
+                        全選彩燈
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOverlayFixtureIds(
+                            show.patch
+                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'wash')
+                              .map((p) => p.id),
+                          )
+                        }
+                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
+                      >
+                        全選面光
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOverlayFixtureIds(
+                            show.patch
+                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'moving-head')
+                              .map((p) => p.id),
+                          )
+                        }
+                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
+                      >
+                        全選 Beam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOverlayFixtureIds([])}
+                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#85858b] cursor-pointer"
+                      >
+                        清空
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1">
+                      {show.patch.map((p) => {
+                        const on = overlayFixtureIds.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              setOverlayFixtureIds((prev) =>
+                                on ? prev.filter((x) => x !== p.id) : [...prev, p.id],
+                              )
+                            }
+                            className={`h-6 px-2 rounded border text-[11px] cursor-pointer ${
+                              on
+                                ? 'bg-[rgba(56,189,248,0.16)] border-[#38bdf8] text-[#ededed]'
+                                : 'bg-[#232325] border-[rgba(237,237,237,0.08)] text-[#85858b]'
+                            }`}
+                          >
+                            {p.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {primaryMode ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1">
+                        {primaryMode.channels.map((ch) => {
+                          const entry = overlayOffsets[ch.index] ?? { enabled: false, value: 0 };
+                          return (
+                            <div
+                              key={ch.index}
+                              className={`flex items-center justify-between gap-1 rounded px-2 py-1 border ${
+                                entry.enabled
+                                  ? 'bg-[rgba(56,189,248,0.12)] border-[#38bdf8]'
+                                  : 'bg-[#19191b] border-[rgba(237,237,237,0.06)]'
+                              }`}
+                            >
+                              <label className="inline-flex items-center gap-1 cursor-pointer min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={entry.enabled}
+                                  onChange={(e) =>
+                                    setOverlayOffsets((prev) => ({
+                                      ...prev,
+                                      [ch.index]: { ...entry, enabled: e.target.checked },
+                                    }))
+                                  }
+                                  className="accent-[#38bdf8]"
+                                />
+                                <span className="truncate text-[11px] text-[#ededed]">
+                                  {ch.index} {ch.name}
+                                </span>
+                              </label>
+                              <NumericInput
+                                value={entry.value}
+                                min={0}
+                                max={255}
+                                step={5}
+                                decimals={0}
+                                className="w-12"
+                                onCommit={(v) =>
+                                  setOverlayOffsets((prev) => ({
+                                    ...prev,
+                                    [ch.index]: { enabled: true, value: v },
+                                  }))
+                                }
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    <input
+                      value={overlayRawSpec}
+                      onChange={(e) => setOverlayRawSpec(e.target.value)}
+                      placeholder="選填：直接覆蓋 DMX 位址（例：2=255, 4=255, 6=255, 8=255）"
+                      className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 font-mono-num text-[11px] text-[#ededed]"
+                    />
+                  </div>
+                ) : null}
+
                 <div className="flex flex-wrap items-center gap-2.5">
                   <label className="inline-flex items-center gap-1.5 text-[#a1a1a6]">
                     <span>色標 1</span>
@@ -702,7 +1041,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             ) : null}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {show.scenes.map((scene) => {
+              {fullScenes.map((scene) => {
                 const active = engine.activeSceneId === scene.id;
                 return (
                   <div key={scene.id} className="relative group/scene">
@@ -740,6 +1079,52 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                 );
               })}
             </div>
+
+            {overlayScenes.length > 0 ? (
+              <div className="flex flex-col gap-2 pt-2 border-t border-[rgba(237,237,237,0.08)]">
+                <div className="text-[11px] text-[#85858b]">
+                  局部覆蓋軌道按鈕（不影響其他軌道，可同時疊加／再點關閉）
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {overlayScenes.map((scene) => {
+                    const active = activeOverlayIds.includes(scene.id);
+                    const count = scene.values.length + (scene.rawValues?.length ?? 0);
+                    return (
+                      <div key={scene.id} className="relative group/scene">
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onCommand({ type: 'recallScene', scene_id: scene.id, fade_ms: 0 })
+                          }
+                          className={`rounded-full px-3.5 min-h-[38px] border border-dashed inline-flex items-center gap-2 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[rgba(217,146,46,0.2)] border-solid border-[#d9922e] text-[#ededed]'
+                              : 'bg-[#141415] border-[rgba(56,189,248,0.5)] text-[#ededed] hover:bg-[#1e1e20]'
+                          }`}
+                        >
+                          <Zap
+                            size={13}
+                            strokeWidth={1.75}
+                            className={active ? 'text-[#d9922e]' : 'text-[#38bdf8]'}
+                          />
+                          <span>{scene.name}</span>
+                          <span className="font-mono-num text-[10px] text-[#85858b]">{count}ch</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCommand({ type: 'deleteScene', scene_id: scene.id })}
+                          className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#85858b] hover:text-[#e5484d] hidden group-hover/scene:inline-flex items-center justify-center cursor-pointer"
+                          title="刪除局部覆蓋按鈕"
+                        >
+                          <Trash2 size={11} strokeWidth={1.5} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </section>
 
           <section
@@ -944,6 +1329,20 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             </div>
           </section>
         </div>
+        </div>
+        </div>
+
+        {stage3DMode === 'side' ? (
+          <div className="xl:sticky xl:top-4 self-start">
+            <Stage3DPreview
+              stage={stage}
+              patch={show.patch}
+              library={show.fixtureLibrary}
+              channels={outputChannels}
+              heightClass="h-[460px] xl:h-[calc(100vh-160px)] min-h-[360px] max-h-[620px]"
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   );

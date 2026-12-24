@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  FilePlus2,
   Music,
   Pause,
   Pencil,
@@ -386,6 +387,27 @@ export function TimelineView({
     resetCueForm();
   };
 
+  const handleNewTimeline = async () => {
+    if (engine.dirtyTimeline) {
+      if (isTauriRuntime()) {
+        const { confirm } = await import('@tauri-apps/plugin-dialog');
+        const ok = await confirm('目前燈表尚有未儲存的變更，確定要清空並開啟新空白燈表嗎？', {
+          title: '開新空白燈表',
+          kind: 'warning',
+          okLabel: '清空開新燈表',
+          cancelLabel: '取消',
+        });
+        if (!ok) return;
+      } else if (!window.confirm('目前燈表尚有未儲存的變更，確定要清空並開啟新空白燈表嗎？')) {
+        return;
+      }
+    }
+    audio.onClearAudio();
+    onCommand({ type: 'resetBlankTimeline' });
+    resetCueForm();
+    setSaveNotice('已開啟新的空白燈表（保留目前 Patch 與 3D 舞台）。');
+  };
+
   const handleSaveTimeline = async () => {
     setSaveNotice(null);
     const res = await connection.saveSplitWithDialog('timeline', 'song.dmxtimeline.json', {
@@ -517,11 +539,29 @@ export function TimelineView({
 
           <button
             type="button"
+            onClick={() => void handleNewTimeline()}
+            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+            title="清空目前 Cue 與音檔並開啟新空白燈表（保留 Patch 與 3D 舞台）"
+          >
+            <FilePlus2 size={14} strokeWidth={1.5} />
+            開新燈表
+          </button>
+
+          <button
+            type="button"
             onClick={handleSaveTimeline}
-            className="h-9 px-3 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
+            className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              engine.dirtyTimeline
+                ? 'bg-[#ededed] text-[#141415] border border-[#d9922e] hover:bg-[#d8d8da]'
+                : 'bg-[#ededed] text-[#141415] hover:bg-[#d8d8da]'
+            }`}
+            title={engine.dirtyTimeline ? '燈表有未儲存的變更' : '另存目前燈表 (.dmxtimeline.json)'}
           >
             <Save size={14} strokeWidth={1.5} />
-            另存燈表
+            <span>另存燈表</span>
+            {engine.dirtyTimeline ? (
+              <span className="h-2 w-2 rounded-full bg-[#d9922e] shrink-0" />
+            ) : null}
           </button>
 
           <div className="font-mono-num text-2xl font-medium text-[#ededed] bg-[#0f0f10] border border-[rgba(237,237,237,0.08)] rounded-lg px-3 py-1">
@@ -723,7 +763,7 @@ export function TimelineView({
                         <td className="py-2 pr-2">
                           <div className="text-[#ededed]">{cue.name}</div>
                           <div className="text-[11px] text-[#85858b]">
-                            {badge} · Fade {cue.fadeMs} ms
+                            {badge} · Fade {cue.fadeMs} ms（{(cue.fadeMs / 1000).toFixed(1)} s）
                           </div>
                         </td>
                         <td className="py-2 text-right whitespace-nowrap">
@@ -819,7 +859,7 @@ export function TimelineView({
             </div>
 
             <p className="text-[10px] text-[#85858b] leading-snug">
-              Fade ms 會同時控制底層場景與 FX 效果層的淡入／交叉過渡時間（例如 10000 ms 會從前一個狀態用 10 秒平順漸變到本 Cue）。
+              目前淡入：<span className="font-mono-num text-[#ededed]">{cueFadeMs} ms（{(cueFadeMs / 1000).toFixed(1)} s）</span> — 同時套用至底層場景與 FX 效果層（10 秒請輸入 <span className="font-mono-num">10000</span>）。
             </p>
 
             <div className="flex items-center gap-1.5">

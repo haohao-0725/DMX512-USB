@@ -394,6 +394,7 @@ export type EngineCommand =
   | { type: 'loadShow'; show: ShowFile }
   | { type: 'resetDefaultShow' }
   | { type: 'resetBlankShow' }
+  | { type: 'resetBlankTimeline' }
   | { type: 'refreshLanUrls' }
   | { type: 'rescanDevices' }
   | { type: 'switchDevice'; device_id: string };

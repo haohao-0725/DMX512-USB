@@ -32,6 +32,7 @@ export interface SharedAudioState {
   onRefreshDevices: (requestPermission: boolean) => void;
   onLoadAudioFile: (file: File) => void;
   onPickAudioNative: () => void;
+  onClearAudio: () => void;
   onSeekAudio: (positionMs: number) => void;
 }
 
@@ -447,6 +448,18 @@ export default function App() {
     onRefreshDevices: (req) => void refreshAudioOutputs(req),
     onLoadAudioFile: (file) => void handleLoadAudioFile(file),
     onPickAudioNative: () => void handlePickAudioNative(),
+    onClearAudio: () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setAudioUrl(null);
+      setAudioName(null);
+      setAudioPath(null);
+      setAudioMissingPath(null);
+      setAudioNotice(null);
+      lastAutoLoadedPathRef.current = null;
+    },
     onSeekAudio: handleSeekAudio,
   };
 

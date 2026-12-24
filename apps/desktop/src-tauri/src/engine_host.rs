@@ -645,6 +645,9 @@ impl EngineHost {
                         eng.set_show(ShowFile::blank_show())
                             .map_err(|e| e.to_string())?;
                     }
+                    EngineCommand::ResetBlankTimeline => {
+                        eng.reset_blank_timeline();
+                    }
                     EngineCommand::RefreshLanUrls
                     | EngineCommand::RescanDevices
                     | EngineCommand::SwitchDevice { .. } => unreachable!(),

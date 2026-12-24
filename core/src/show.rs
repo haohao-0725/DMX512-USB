@@ -188,6 +188,10 @@ impl ShowFile {
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a.number.total_cmp(&b.number),
         });
+        // Always keep cue numbers strictly sequential in chronological order (1, 2, 3...).
+        for (idx, cue) in self.cues.iter_mut().enumerate() {
+            cue.number = (idx + 1) as f32;
+        }
     }
 
     pub fn upsert_group(&mut self, group: FixtureGroup) -> Result<(), CoreError> {

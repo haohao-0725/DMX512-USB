@@ -161,6 +161,7 @@ pub enum EngineCommand {
     },
     ResetDefaultShow,
     ResetBlankShow,
+    ResetBlankTimeline,
     RefreshLanUrls,
     RescanDevices,
     SwitchDevice {

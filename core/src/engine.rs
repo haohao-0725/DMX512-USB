@@ -238,6 +238,22 @@ impl EngineState {
         Ok(())
     }
 
+    /// Resets only the timeline section (cues, waveform, audio link, scope) while preserving patch & stage.
+    pub fn reset_blank_timeline(&mut self) {
+        self.release_playback();
+        self.timeline_playing = false;
+        self.timeline_position_ms = 0;
+        self.timeline_last_wall_ms = None;
+        self.show.cues.clear();
+        self.show.timeline_duration_ms = 60_000;
+        self.show.audio_file_name = None;
+        self.show.audio_file_path = None;
+        self.show.waveform_peaks.clear();
+        self.timeline_scope = TimelineScope::default();
+        self.dirty_timeline = false;
+        self.recompute_frame();
+    }
+
     fn fixture_in_scope(&self, fixture_id: &str) -> bool {
         self.timeline_scope
             .allows_fixture(fixture_id, &self.show.groups)
@@ -799,6 +815,7 @@ impl EngineState {
             self.active_cue_id = None;
         }
         self.show.delete_cue(cue_id)?;
+        self.show.sort_cues();
         self.dirty_timeline = true;
         Ok(())
     }
@@ -1498,6 +1515,48 @@ mod tests {
         assert_eq!(engine.current_frame().get(DmxAddress::new(1).unwrap()), 255);
         engine.clear_dirty("timeline");
         assert!(!engine.snapshot().dirty_timeline);
+    }
+
+    #[test]
+    fn cues_auto_renumber_when_reordered_chronologically() {
+        let mut engine = EngineState::with_default_club_show();
+        engine.reset_blank_timeline();
+        assert!(engine.show().cues.is_empty());
+        engine
+            .upsert_cue(Cue {
+                id: "c-a".to_string(),
+                number: 1.0,
+                name: "first".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(5_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: Vec::new(),
+                notes: None,
+            })
+            .unwrap();
+        engine
+            .upsert_cue(Cue {
+                id: "c-b".to_string(),
+                number: 2.0,
+                name: "moved-before".to_string(),
+                scene_id: "all-off".to_string(),
+                timecode_ms: Some(1_000),
+                fade_ms: 0,
+                delay_ms: 0,
+                chase_id: None,
+                fx: None,
+                fx_layers: Vec::new(),
+                notes: None,
+            })
+            .unwrap();
+        let cues = &engine.show().cues;
+        assert_eq!(cues[0].name, "moved-before");
+        assert_eq!(cues[0].number, 1.0);
+        assert_eq!(cues[1].name, "first");
+        assert_eq!(cues[1].number, 2.0);
     }
 
     #[test]

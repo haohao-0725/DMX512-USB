@@ -75,6 +75,24 @@ fn export_split_json(
 }
 
 #[tauri::command]
+fn execute_command(
+    cmd: commands::EngineCommand,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<commands::ConsoleSnapshot, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.execute(cmd)
+}
+
+#[tauri::command]
+fn import_any_json(
+    json: String,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<commands::ConsoleSnapshot, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.import_any_json(&json).map(|(_, snap)| snap)
+}
+
+#[tauri::command]
 fn load_project_file(
     path: String,
     state: tauri::State<'_, Mutex<AppState>>,
@@ -179,6 +197,8 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             get_server_info,
+            execute_command,
+            import_any_json,
             save_show_file,
             load_show_file,
             export_show_json,

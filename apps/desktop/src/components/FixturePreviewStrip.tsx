@@ -112,7 +112,7 @@ export function FixturePreviewStrip({
         key={p.id}
         type="button"
         onClick={(e) => handleClick(p.id, e)}
-        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[68px] ${
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border cursor-pointer min-w-[68px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
             : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
@@ -155,7 +155,7 @@ export function FixturePreviewStrip({
         key={p.id}
         type="button"
         onClick={(e) => handleClick(p.id, e)}
-        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[78px] ${
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border cursor-pointer min-w-[78px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
             : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
@@ -218,7 +218,7 @@ export function FixturePreviewStrip({
         key={p.id}
         type="button"
         onClick={(e) => handleClick(p.id, e)}
-        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border transition-colors cursor-pointer min-w-[92px] ${
+        className={`flex flex-col items-center gap-1.5 rounded-lg p-2 border cursor-pointer min-w-[92px] ${
           selected
             ? 'bg-[#232325] border-[#d9922e]'
             : 'bg-[#141415] border-[rgba(237,237,237,0.08)] hover:border-[rgba(237,237,237,0.18)]'
@@ -260,7 +260,7 @@ export function FixturePreviewStrip({
             type="button"
             aria-pressed={multiSelectMode}
             onClick={onToggleMultiMode}
-            className={`h-7 px-2.5 rounded-md border text-xs cursor-pointer transition-colors ${
+            className={`h-7 px-2.5 rounded-md border text-xs cursor-pointer ${
               multiSelectMode
                 ? 'bg-[rgba(217,146,46,0.18)] border-[#d9922e] text-[#ededed]'
                 : 'bg-[#232325] border-[rgba(237,237,237,0.08)] text-[#a1a1a6]'

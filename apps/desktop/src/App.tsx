@@ -496,7 +496,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#141415] text-[#ededed]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[#141415] text-[#ededed]">
       <TopBar
         isRemote={isRemote}
         wsConnected={wsConnected}
@@ -514,7 +514,7 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 overflow-y-auto pb-24">
+      <main className="flex-1 min-h-0 overflow-y-auto pb-24">
         {!snapshot ? (
           <div className="flex items-center justify-center h-[60vh] text-sm text-[#85858b]">
             正在連線至 DMX512-USB 引擎……

@@ -181,6 +181,12 @@ export function createConsoleConnection(
     cmd: EngineCommand,
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const snap = await invoke<ConsoleSnapshot>('execute_command', { cmd });
+        emitSnapshot(snap);
+        return { ok: true };
+      }
       const res = await fetch(`${apiBase}/api/command`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -193,7 +199,7 @@ export function createConsoleConnection(
       emitSnapshot(body as ConsoleSnapshot);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : '網路連線失敗' };
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   };
 
@@ -277,6 +283,12 @@ function ensureSplitExtension(rawPath: string, ext: string): string {
     json: string,
   ): Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }> => {
     try {
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const snap = await invoke<ConsoleSnapshot>('import_any_json', { json });
+        emitSnapshot(snap);
+        return { ok: true, snapshot: snap };
+      }
       const res = await fetch(`${apiBase}/api/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },

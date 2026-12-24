@@ -1,8 +1,9 @@
 use crate::commands::{EngineCommand, ServerMessage};
 use crate::engine_host::EngineHost;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
-use axum::http::{header, StatusCode, Uri};
+use axum::extract::{Query, Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -71,6 +72,62 @@ pub fn mime_from_path(path: &str) -> &'static str {
     }
 }
 
+pub fn is_allowed_cors_origin(origin: &str) -> bool {
+    if matches!(
+        origin,
+        "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost"
+    ) {
+        return true;
+    }
+    if let Some(rest) = origin
+        .strip_prefix("http://localhost:")
+        .or_else(|| origin.strip_prefix("http://127.0.0.1:"))
+    {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    matches!(origin, "http://localhost" | "http://127.0.0.1")
+}
+
+async fn api_cors_middleware(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    if !is_api {
+        return next.run(req).await;
+    }
+
+    let allowed_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|origin| is_allowed_cors_origin(origin))
+        .and_then(|origin| HeaderValue::from_str(origin).ok());
+
+    if req.method() == Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        if let Some(origin) = allowed_origin {
+            let headers = res.headers_mut();
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, POST, OPTIONS"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("Content-Type"),
+            );
+        }
+        return res;
+    }
+
+    let mut res = next.run(req).await;
+    if let Some(origin) = allowed_origin {
+        let headers = res.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    res
+}
+
 pub fn build_router(state: ServerState) -> Router {
     Router::new()
         .route("/api/state", get(get_state))
@@ -81,6 +138,7 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/import", post(import_any))
         .route("/ws", get(ws_handler))
         .fallback(static_handler)
+        .layer(middleware::from_fn(api_cors_middleware))
         .with_state(state)
 }
 
@@ -345,6 +403,17 @@ mod tests {
         assert!(host2.snapshot(None).remote_pages.is_empty());
         host2.shutdown();
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn cors_allowlist_accepts_tauri_and_loopback_only() {
+        assert!(is_allowed_cors_origin("http://tauri.localhost"));
+        assert!(is_allowed_cors_origin("https://tauri.localhost"));
+        assert!(is_allowed_cors_origin("tauri://localhost"));
+        assert!(is_allowed_cors_origin("http://localhost:5173"));
+        assert!(is_allowed_cors_origin("http://127.0.0.1:17412"));
+        assert!(!is_allowed_cors_origin("https://evil.example.com"));
+        assert!(!is_allowed_cors_origin("http://127.0.0.1:notaport"));
     }
 
     #[test]

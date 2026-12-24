@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Box,
   Camera,
   PanelRight,
   PanelTop,
+  Pencil,
   Play,
   Plus,
   Square,
@@ -21,16 +22,32 @@ import { useTapTempo } from '../hooks/useTapTempo';
 import {
   CHANNEL_ROLE_LABELS,
   isFixtureInTimelineScope,
+  type ChannelDef,
   type ChannelRole,
   type Chase,
   type ConsoleSnapshot,
   type DisplayUnit,
   type EngineCommand,
   type FixtureGroup,
+  type PatchedFixture,
   type RawChannelValue,
   type Scene,
   type SceneValue,
 } from '../types';
+
+type OverlayGroupSelection = {
+  fixtureIds: string[];
+  offsets: Record<number, { enabled: boolean; value: number }>;
+};
+
+interface PatchFixtureGroup {
+  key: string;
+  label: string;
+  fixtureId: string;
+  modeName: string;
+  fixtures: PatchedFixture[];
+  channels: ChannelDef[];
+}
 
 type Stage3DLayoutMode = 'hidden' | 'top' | 'side';
 const STAGE_3D_LAYOUT_KEY = 'dmx512usb-live-3d-layout';
@@ -124,14 +141,40 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   // Custom scene / overlay editor state (single or dual color tag)
   const [showSceneEditor, setShowSceneEditor] = useState(false);
   const [sceneEditorKind, setSceneEditorKind] = useState<'full' | 'overlay'>('full');
+  const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
   const [sceneName, setSceneName] = useState('自訂場景 1');
   const [sceneColor, setSceneColor] = useState('#d9922e');
   const [sceneDualColor, setSceneDualColor] = useState(false);
   const [sceneColor2, setSceneColor2] = useState('#3b7ddd');
   const [sceneFadeMs, setSceneFadeMs] = useState(0);
-  const [overlayFixtureIds, setOverlayFixtureIds] = useState<string[]>([]);
-  const [overlayOffsets, setOverlayOffsets] = useState<Record<number, { enabled: boolean; value: number }>>({});
+  const [overlayGroupSelections, setOverlayGroupSelections] = useState<
+    Record<string, OverlayGroupSelection>
+  >({});
   const [overlayRawSpec, setOverlayRawSpec] = useState('');
+
+  // Group patched fixtures by fixture definition + mode so overlay scenes can mix any channel from any fixture type.
+  const patchGroups = useMemo<PatchFixtureGroup[]>(() => {
+    const map = new Map<string, PatchFixtureGroup>();
+    for (const pf of show.patch) {
+      const key = `${pf.fixtureId}::${pf.modeName}`;
+      let entry = map.get(key);
+      if (!entry) {
+        const def = show.fixtureLibrary.find((d) => d.id === pf.fixtureId);
+        const mode = def?.modes.find((m) => m.name === pf.modeName);
+        entry = {
+          key,
+          label: def?.model ?? pf.fixtureId,
+          fixtureId: pf.fixtureId,
+          modeName: pf.modeName,
+          fixtures: [],
+          channels: mode?.channels ?? [],
+        };
+        map.set(key, entry);
+      }
+      entry.fixtures.push(pf);
+    }
+    return Array.from(map.values());
+  }, [show.patch, show.fixtureLibrary]);
 
   // Custom chase editor state
   const [showChaseEditor, setShowChaseEditor] = useState(false);
@@ -239,29 +282,78 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
     setShowGroupEditor(false);
   };
 
+  const buildEmptyOverlaySelections = (preselectIds: string[]) => {
+    const next: Record<string, OverlayGroupSelection> = {};
+    for (const grp of patchGroups) {
+      const firstFix = grp.fixtures[0];
+      const offsets: Record<number, { enabled: boolean; value: number }> = {};
+      for (const ch of grp.channels) {
+        const cur = firstFix ? (outputChannels[firstFix.address - 1 + ch.index - 1] ?? 0) : 0;
+        offsets[ch.index] = {
+          enabled: false,
+          value: ch.role === 'strobe' ? 220 : cur > 0 ? cur : 255,
+        };
+      }
+      next[grp.key] = {
+        fixtureIds: grp.fixtures.filter((f) => preselectIds.includes(f.id)).map((f) => f.id),
+        offsets,
+      };
+    }
+    return next;
+  };
+
+  const overlayPreviewSummary = useMemo(() => {
+    const parts: string[] = [];
+    let totalValues = 0;
+    for (const grp of patchGroups) {
+      const sel = overlayGroupSelections[grp.key];
+      if (!sel || sel.fixtureIds.length === 0) continue;
+      const validIds = sel.fixtureIds.filter((id) => grp.fixtures.some((f) => f.id === id));
+      if (validIds.length === 0) continue;
+      const enabledCh = grp.channels.filter((ch) => sel.offsets[ch.index]?.enabled);
+      if (enabledCh.length === 0) continue;
+      totalValues += validIds.length * enabledCh.length;
+      const chDesc = enabledCh
+        .map((ch) => `${ch.index} ${ch.name}=${sel.offsets[ch.index].value}`)
+        .join(', ');
+      parts.push(`${grp.label} ×${validIds.length}：${chDesc}`);
+    }
+    const rawCount = parseRawChannelSpec(overlayRawSpec).length;
+    if (rawCount > 0) {
+      parts.push(`指定位址 ×${rawCount}`);
+    }
+    return { total: totalValues + rawCount, parts };
+  }, [patchGroups, overlayGroupSelections, overlayRawSpec]);
+
   const handleCaptureScene = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sceneName.trim()) return;
     if (sceneEditorKind === 'overlay') {
       const values: SceneValue[] = [];
-      for (const fid of overlayFixtureIds) {
-        const pf = show.patch.find((p) => p.id === fid);
-        if (!pf) continue;
-        for (const [offStr, cfg] of Object.entries(overlayOffsets)) {
-          const offset = Number(offStr);
-          if (cfg.enabled && offset >= 1 && offset <= pf.channelCount) {
-            values.push({
-              fixtureId: fid,
-              channelOffset: offset,
-              value: Math.max(0, Math.min(255, Math.round(cfg.value))),
-            });
+      for (const grp of patchGroups) {
+        const sel = overlayGroupSelections[grp.key];
+        if (!sel) continue;
+        const validFixtures = grp.fixtures.filter((f) => sel.fixtureIds.includes(f.id));
+        if (validFixtures.length === 0) continue;
+        for (const ch of grp.channels) {
+          const cfg = sel.offsets[ch.index];
+          if (!cfg?.enabled) continue;
+          const clampedVal = Math.max(0, Math.min(255, Math.round(cfg.value)));
+          for (const pf of validFixtures) {
+            if (ch.index >= 1 && ch.index <= pf.channelCount) {
+              values.push({
+                fixtureId: pf.id,
+                channelOffset: ch.index,
+                value: clampedVal,
+              });
+            }
           }
         }
       }
       const rawValues = parseRawChannelSpec(overlayRawSpec);
       if (values.length === 0 && rawValues.length === 0) return;
       const scene: Scene = {
-        id: `ov-${Date.now()}`,
+        id: editingOverlayId ?? `ov-${Date.now()}`,
         name: sceneName.trim(),
         kind: 'overlay',
         colorHint: sceneColor,
@@ -271,8 +363,9 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
         rawValues: rawValues.length > 0 ? rawValues : undefined,
       };
       onCommand({ type: 'upsertScene', scene });
+      setEditingOverlayId(null);
       setSceneName(`局部覆蓋 ${show.scenes.filter((s) => s.kind === 'overlay').length + 2}`);
-      setOverlayOffsets({});
+      setOverlayGroupSelections({});
       setOverlayRawSpec('');
       setShowSceneEditor(false);
       return;
@@ -290,33 +383,58 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   };
 
   const openSceneEditor = (kind: 'full' | 'overlay') => {
-    if (showSceneEditor && sceneEditorKind === kind) {
+    if (showSceneEditor && sceneEditorKind === kind && editingOverlayId === null) {
       setShowSceneEditor(false);
       return;
     }
     setSceneEditorKind(kind);
+    setEditingOverlayId(null);
     if (kind === 'overlay') {
-      const targetIds = activeSelected.length > 0 ? activeSelected : [];
-      setOverlayFixtureIds(targetIds);
+      setOverlayGroupSelections(buildEmptyOverlaySelections(activeSelected));
       setSceneName(`局部覆蓋 ${show.scenes.filter((s) => s.kind === 'overlay').length + 1}`);
       setSceneColor('#38bdf8');
+      setSceneDualColor(false);
       setOverlayRawSpec('');
-      // Pre-fill channel offset rows from primary fixture (strobe defaults to 220 for instant bump setup).
-      const initOffsets: Record<number, { enabled: boolean; value: number }> = {};
-      if (primaryMode && primaryFixture) {
-        for (const ch of primaryMode.channels) {
-          const cur = outputChannels[primaryFixture.address - 1 + ch.index - 1] ?? 0;
-          initOffsets[ch.index] = {
-            enabled: false,
-            value: ch.role === 'strobe' ? 220 : cur > 0 ? cur : 255,
-          };
-        }
-      }
-      setOverlayOffsets(initOffsets);
     } else {
       setSceneName(`自訂場景 ${show.scenes.filter((s) => s.kind !== 'overlay').length + 1}`);
     }
     setShowSceneEditor(true);
+  };
+
+  const openOverlayForEdit = (scene: Scene) => {
+    setSceneEditorKind('overlay');
+    setEditingOverlayId(scene.id);
+    setSceneName(scene.name);
+    setSceneColor(scene.colorHint ?? '#38bdf8');
+    setSceneDualColor(Boolean(scene.colorHint2));
+    setSceneColor2(scene.colorHint2 ?? '#3b7ddd');
+    const next = buildEmptyOverlaySelections([]);
+    for (const sv of scene.values) {
+      const pf = show.patch.find((p) => p.id === sv.fixtureId);
+      if (!pf) continue;
+      const key = `${pf.fixtureId}::${pf.modeName}`;
+      const bucket = next[key];
+      if (!bucket) continue;
+      if (!bucket.fixtureIds.includes(pf.id)) {
+        bucket.fixtureIds.push(pf.id);
+      }
+      bucket.offsets[sv.channelOffset] = { enabled: true, value: sv.value };
+    }
+    setOverlayGroupSelections(next);
+    setOverlayRawSpec((scene.rawValues ?? []).map((rv) => `${rv.address}=${rv.value}`).join(', '));
+    setShowSceneEditor(true);
+  };
+
+  const updateOverlayGroup = (
+    groupKey: string,
+    updater: (prev: OverlayGroupSelection, grp: PatchFixtureGroup) => OverlayGroupSelection,
+  ) => {
+    const grp = patchGroups.find((g) => g.key === groupKey);
+    if (!grp) return;
+    setOverlayGroupSelections((prev) => {
+      const current = prev[groupKey] ?? buildEmptyOverlaySelections([])[groupKey];
+      return { ...prev, [groupKey]: updater(current, grp) };
+    });
   };
 
   const fullScenes = show.scenes.filter((s) => s.kind !== 'overlay');
@@ -471,7 +589,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
       <div
         className={
           stage3DMode === 'side'
-            ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start'
+            ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start'
             : 'flex flex-col gap-4'
         }
       >
@@ -827,12 +945,17 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className={sceneEditorKind === 'overlay' ? 'text-[#38bdf8] font-medium' : 'text-[#a1a1a6] font-medium'}>
                     {sceneEditorKind === 'overlay'
-                      ? '新增局部覆蓋按鈕（只覆蓋勾選的軌道／指定通道，再點一次可關閉）'
+                      ? editingOverlayId
+                        ? '編輯局部覆蓋按鈕（可同時混合不同燈種的軌道，如面光閃爍 + 彩燈閃爍）'
+                        : '新增局部覆蓋按鈕（可同時混合不同燈種的軌道，再點一次可關閉）'
                       : '擷取目前全場狀態為一般場景'}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShowSceneEditor(false)}
+                    onClick={() => {
+                      setEditingOverlayId(null);
+                      setShowSceneEditor(false);
+                    }}
                     className="text-[11px] text-[#85858b] hover:text-[#ededed] cursor-pointer"
                   >
                     收合
@@ -841,7 +964,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
 
                 <div className="grid grid-cols-[1fr_76px_auto] gap-2 items-center">
                   <input
-                    placeholder={sceneEditorKind === 'overlay' ? '如：彩燈爆閃' : '場景名稱'}
+                    placeholder={sceneEditorKind === 'overlay' ? '如：全場爆閃' : '場景名稱'}
                     value={sceneName}
                     onChange={(e) => setSceneName(e.target.value)}
                     className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
@@ -861,136 +984,176 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                   )}
                   <button
                     type="submit"
-                    className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer"
+                    disabled={sceneEditorKind === 'overlay' && overlayPreviewSummary.total === 0}
+                    className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer disabled:opacity-40"
                   >
-                    {sceneEditorKind === 'overlay' ? '建立覆蓋鈕' : '存成場景'}
+                    {sceneEditorKind === 'overlay'
+                      ? editingOverlayId
+                        ? '更新覆蓋鈕'
+                        : '建立覆蓋鈕'
+                      : '存成場景'}
                   </button>
                 </div>
 
                 {sceneEditorKind === 'overlay' ? (
-                  <div className="flex flex-col gap-2 pt-1 border-t border-[rgba(237,237,237,0.06)]">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[#85858b] mr-1">目標燈具：</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOverlayFixtureIds(
-                            show.patch
-                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'par')
-                              .map((p) => p.id),
-                          )
-                        }
-                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
-                      >
-                        全選彩燈
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOverlayFixtureIds(
-                            show.patch
-                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'wash')
-                              .map((p) => p.id),
-                          )
-                        }
-                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
-                      >
-                        全選面光
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOverlayFixtureIds(
-                            show.patch
-                              .filter((p) => show.fixtureLibrary.find((d) => d.id === p.fixtureId)?.category === 'moving-head')
-                              .map((p) => p.id),
-                          )
-                        }
-                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] cursor-pointer"
-                      >
-                        全選 Beam
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOverlayFixtureIds([])}
-                        className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#85858b] cursor-pointer"
-                      >
-                        清空
-                      </button>
+                  <div className="flex flex-col gap-2.5 pt-1 border-t border-[rgba(237,237,237,0.06)]">
+                    <div className="text-[11px] text-[#85858b]">
+                      每個燈種各自列出真實軌道；勾選軌道時若該燈種尚未選燈具，會自動全選該燈種。
                     </div>
-
-                    <div className="flex flex-wrap gap-1">
-                      {show.patch.map((p) => {
-                        const on = overlayFixtureIds.includes(p.id);
+                    <div className="flex flex-col gap-2 max-h-[380px] overflow-y-auto pr-1">
+                      {patchGroups.map((grp) => {
+                        const sel = overlayGroupSelections[grp.key] ?? {
+                          fixtureIds: [],
+                          offsets: {},
+                        };
+                        const selectedCount = sel.fixtureIds.filter((id) =>
+                          grp.fixtures.some((f) => f.id === id),
+                        ).length;
+                        const enabledCount = grp.channels.filter(
+                          (ch) => sel.offsets[ch.index]?.enabled,
+                        ).length;
                         return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() =>
-                              setOverlayFixtureIds((prev) =>
-                                on ? prev.filter((x) => x !== p.id) : [...prev, p.id],
-                              )
-                            }
-                            className={`h-6 px-2 rounded border text-[11px] cursor-pointer ${
-                              on
-                                ? 'bg-[rgba(56,189,248,0.16)] border-[#38bdf8] text-[#ededed]'
-                                : 'bg-[#232325] border-[rgba(237,237,237,0.08)] text-[#85858b]'
+                          <div
+                            key={grp.key}
+                            className={`rounded-lg border p-2.5 flex flex-col gap-2 ${
+                              selectedCount > 0 && enabledCount > 0
+                                ? 'bg-[#171b1e] border-[rgba(56,189,248,0.42)]'
+                                : 'bg-[#19191b] border-[rgba(237,237,237,0.08)]'
                             }`}
                           >
-                            {p.name}
-                          </button>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-[12px] font-medium text-[#ededed] truncate">
+                                  {grp.label}
+                                </span>
+                                <span className="font-mono-num text-[10px] text-[#85858b]">
+                                  {grp.channels.length}ch · 已選 {selectedCount}/{grp.fixtures.length} 顆
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateOverlayGroup(grp.key, (prev, g) => ({
+                                      ...prev,
+                                      fixtureIds: g.fixtures.map((f) => f.id),
+                                    }))
+                                  }
+                                  className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#a1a1a6] hover:text-[#ededed] cursor-pointer"
+                                >
+                                  全選
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateOverlayGroup(grp.key, (prev) => ({
+                                      ...prev,
+                                      fixtureIds: [],
+                                    }))
+                                  }
+                                  className="h-6 px-2 rounded bg-[#232325] text-[10px] text-[#85858b] hover:text-[#ededed] cursor-pointer"
+                                >
+                                  清空
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1">
+                              {grp.fixtures.map((p) => {
+                                const on = sel.fixtureIds.includes(p.id);
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() =>
+                                      updateOverlayGroup(grp.key, (prev) => ({
+                                        ...prev,
+                                        fixtureIds: on
+                                          ? prev.fixtureIds.filter((x) => x !== p.id)
+                                          : [...prev.fixtureIds, p.id],
+                                      }))
+                                    }
+                                    className={`h-6 px-2 rounded border text-[11px] cursor-pointer ${
+                                      on
+                                        ? 'bg-[rgba(56,189,248,0.16)] border-[#38bdf8] text-[#ededed]'
+                                        : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#85858b]'
+                                    }`}
+                                  >
+                                    {p.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {grp.channels.map((ch) => {
+                                const entry = sel.offsets[ch.index] ?? {
+                                  enabled: false,
+                                  value: ch.role === 'strobe' ? 220 : 255,
+                                };
+                                return (
+                                  <div
+                                    key={ch.index}
+                                    className={`flex items-center justify-between gap-1.5 rounded px-2 py-1 border ${
+                                      entry.enabled
+                                        ? 'bg-[rgba(56,189,248,0.12)] border-[#38bdf8]'
+                                        : 'bg-[#141415] border-[rgba(237,237,237,0.06)]'
+                                    }`}
+                                  >
+                                    <label className="inline-flex items-center gap-1.5 cursor-pointer min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={entry.enabled}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked;
+                                          updateOverlayGroup(grp.key, (prev, g) => ({
+                                            fixtureIds:
+                                              checked && prev.fixtureIds.length === 0
+                                                ? g.fixtures.map((f) => f.id)
+                                                : prev.fixtureIds,
+                                            offsets: {
+                                              ...prev.offsets,
+                                              [ch.index]: { ...entry, enabled: checked },
+                                            },
+                                          }));
+                                        }}
+                                        className="accent-[#38bdf8]"
+                                      />
+                                      <span className="truncate text-[11px] text-[#ededed]">
+                                        <span className="font-mono-num text-[#85858b] mr-1">
+                                          {ch.index}
+                                        </span>
+                                        {ch.name}
+                                      </span>
+                                    </label>
+                                    <NumericInput
+                                      value={entry.value}
+                                      min={0}
+                                      max={255}
+                                      step={5}
+                                      decimals={0}
+                                      className="w-12"
+                                      onCommit={(v) =>
+                                        updateOverlayGroup(grp.key, (prev, g) => ({
+                                          fixtureIds:
+                                            prev.fixtureIds.length === 0
+                                              ? g.fixtures.map((f) => f.id)
+                                              : prev.fixtureIds,
+                                          offsets: {
+                                            ...prev.offsets,
+                                            [ch.index]: { enabled: true, value: v },
+                                          },
+                                        }))
+                                      }
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
-
-                    {primaryMode ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1">
-                        {primaryMode.channels.map((ch) => {
-                          const entry = overlayOffsets[ch.index] ?? { enabled: false, value: 0 };
-                          return (
-                            <div
-                              key={ch.index}
-                              className={`flex items-center justify-between gap-1 rounded px-2 py-1 border ${
-                                entry.enabled
-                                  ? 'bg-[rgba(56,189,248,0.12)] border-[#38bdf8]'
-                                  : 'bg-[#19191b] border-[rgba(237,237,237,0.06)]'
-                              }`}
-                            >
-                              <label className="inline-flex items-center gap-1 cursor-pointer min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={entry.enabled}
-                                  onChange={(e) =>
-                                    setOverlayOffsets((prev) => ({
-                                      ...prev,
-                                      [ch.index]: { ...entry, enabled: e.target.checked },
-                                    }))
-                                  }
-                                  className="accent-[#38bdf8]"
-                                />
-                                <span className="truncate text-[11px] text-[#ededed]">
-                                  {ch.index} {ch.name}
-                                </span>
-                              </label>
-                              <NumericInput
-                                value={entry.value}
-                                min={0}
-                                max={255}
-                                step={5}
-                                decimals={0}
-                                className="w-12"
-                                onCommit={(v) =>
-                                  setOverlayOffsets((prev) => ({
-                                    ...prev,
-                                    [ch.index]: { enabled: true, value: v },
-                                  }))
-                                }
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
 
                     <input
                       value={overlayRawSpec}
@@ -998,6 +1161,12 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                       placeholder="選填：直接覆蓋 DMX 位址（例：2=255, 4=255, 6=255, 8=255）"
                       className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 font-mono-num text-[11px] text-[#ededed]"
                     />
+
+                    <div className="text-[11px] text-[#a1a1a6] font-mono-num rounded bg-[#19191b] border border-[rgba(237,237,237,0.06)] px-2.5 py-1.5">
+                      {overlayPreviewSummary.total > 0
+                        ? `將覆蓋 ${overlayPreviewSummary.total} 筆（${overlayPreviewSummary.parts.join('；')}）`
+                        : '尚未勾選任何要覆蓋的軌道'}
+                    </div>
                   </div>
                 ) : null}
 
@@ -1111,14 +1280,24 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                           <span>{scene.name}</span>
                           <span className="font-mono-num text-[10px] text-[#85858b]">{count}ch</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onCommand({ type: 'deleteScene', scene_id: scene.id })}
-                          className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#85858b] hover:text-[#e5484d] hidden group-hover/scene:inline-flex items-center justify-center cursor-pointer"
-                          title="刪除局部覆蓋按鈕"
-                        >
-                          <Trash2 size={11} strokeWidth={1.5} />
-                        </button>
+                        <div className="absolute -top-2 -right-1 hidden group-hover/scene:inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openOverlayForEdit(scene)}
+                            className="h-5 w-5 rounded-full bg-[#232325] border border-[rgba(237,237,237,0.14)] text-[#a1a1a6] hover:text-[#38bdf8] inline-flex items-center justify-center cursor-pointer"
+                            title="編輯局部覆蓋按鈕"
+                          >
+                            <Pencil size={10} strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onCommand({ type: 'deleteScene', scene_id: scene.id })}
+                            className="h-5 w-5 rounded-full bg-[#232325] border border-[rgba(237,237,237,0.14)] text-[#85858b] hover:text-[#e5484d] inline-flex items-center justify-center cursor-pointer"
+                            title="刪除局部覆蓋按鈕"
+                          >
+                            <Trash2 size={11} strokeWidth={1.5} />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1333,13 +1512,13 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
         </div>
 
         {stage3DMode === 'side' ? (
-          <div className="xl:sticky xl:top-4 self-start">
+          <div className="lg:sticky lg:top-4 self-start">
             <Stage3DPreview
               stage={stage}
               patch={show.patch}
               library={show.fixtureLibrary}
               channels={outputChannels}
-              heightClass="h-[460px] xl:h-[calc(100vh-160px)] min-h-[360px] max-h-[620px]"
+              heightClass="h-[360px] lg:h-[calc(100dvh-160px)] min-h-[300px] max-h-[620px]"
             />
           </div>
         ) : null}

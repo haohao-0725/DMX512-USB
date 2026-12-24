@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { FixtureDefinition, PatchedFixture, StageLayout } from '../types';
@@ -38,6 +38,8 @@ function createBeamFalloffTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 4, 128);
   const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -56,6 +58,8 @@ function createFloorSpotTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -101,7 +105,7 @@ function createStrut(
   return mesh;
 }
 
-export function Stage3DPreview({
+export const Stage3DPreview = memo(function Stage3DPreview({
   stage,
   patch,
   library,
@@ -115,6 +119,7 @@ export function Stage3DPreview({
   const libraryRef = useRef<FixtureDefinition[]>(library);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const markDirtyRef = useRef<(() => void) | null>(null);
 
   channelsRef.current = channels;
   stageRef.current = stage;
@@ -160,6 +165,7 @@ export function Stage3DPreview({
       ctrl.target.set(0, 1.6, -0.2);
     }
     ctrl.update();
+    markDirtyRef.current?.();
   };
 
   useEffect(() => {
@@ -177,7 +183,7 @@ export function Stage3DPreview({
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     renderer.setSize(width, height);
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -191,6 +197,29 @@ export function Stage3DPreview({
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
     controlsRef.current = controls;
+
+    // Demand-render tracking: keeps GPU usage near 0% when scene and DMX channels are idle.
+    let needsRender = true;
+    let isInteracting = false;
+    let dampingUntil = performance.now() + 200;
+    let lastChannelsRef: number[] | null = null;
+    let anyStrobing = false;
+    const markDirty = () => {
+      needsRender = true;
+      dampingUntil = performance.now() + 900;
+    };
+    const onControlStart = () => {
+      isInteracting = true;
+      markDirty();
+    };
+    const onControlEnd = () => {
+      isInteracting = false;
+      dampingUntil = performance.now() + 900;
+    };
+    controls.addEventListener('change', markDirty);
+    controls.addEventListener('start', onControlStart);
+    controls.addEventListener('end', onControlEnd);
+    markDirtyRef.current = markDirty;
 
     // Brighter neutral stage work lights so silver aluminum stands stay clearly readable.
     scene.add(new THREE.AmbientLight(0xe4e4e7, 0.95));
@@ -584,6 +613,8 @@ export function Stage3DPreview({
           rigNodesRef.current.push(staticNode);
         }
       });
+      lastChannelsRef = null;
+      needsRender = true;
     };
 
     (container as HTMLDivElement & { __rebuild?: () => void }).__rebuild?.();
@@ -596,6 +627,7 @@ export function Stage3DPreview({
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
           renderer.setSize(w, h);
+          needsRender = true;
         }
       }
     });
@@ -604,122 +636,139 @@ export function Stage3DPreview({
     let rafId = 0;
     const render = (now: number) => {
       const ch = channelsRef.current;
-      for (const node of rigNodesRef.current) {
-        if (node.category === 'wash' || node.category === 'other') {
-          const dimRaw = slotAt(ch, node.patch.address, 1);
-          const strobe = slotAt(ch, node.patch.address, 2);
-          const gate =
-            strobe >= 8
-              ? (() => {
-                  const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
-                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
-                })()
-              : 1;
-          const visualKey = `${dimRaw}:${gate}`;
-          if (visualKey === node.lastVisualKey) continue;
-          node.lastVisualKey = visualKey;
-          const level = (dimRaw / 255) * gate;
-          node.coneMesh.visible = level > 0.01;
-          node.coneMat.opacity = level * 0.24;
-          node.spotMat.opacity = level * 0.34;
-          node.spotMesh.visible = node.staticOnFloor && level > 0.01;
-          node.lensMats[0]?.color.setRGB(
-            0.25 + level * 0.72,
-            0.25 + level * 0.62,
-            0.25 + level * 0.4,
-          );
-        } else if (node.category === 'par') {
-          const dimRaw = slotAt(ch, node.patch.address, 1);
-          const rRaw = slotAt(ch, node.patch.address, 2);
-          const gRaw = slotAt(ch, node.patch.address, 3);
-          const bRaw = slotAt(ch, node.patch.address, 4);
-          const wRaw = slotAt(ch, node.patch.address, 5);
-          const strobe = slotAt(ch, node.patch.address, 6);
-          const gate =
-            strobe >= 8
-              ? (() => {
-                  const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
-                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
-                })()
-              : 1;
-          const visualKey = `${dimRaw}:${rRaw}:${gRaw}:${bRaw}:${wRaw}:${gate}`;
-          if (visualKey === node.lastVisualKey) continue;
-          node.lastVisualKey = visualKey;
-          const r = rRaw / 255;
-          const g = gRaw / 255;
-          const b = bRaw / 255;
-          const w = wRaw / 255;
-          const level = (dimRaw / 255) * gate;
-          const mr = Math.min(1, r + w * 0.92);
-          const mg = Math.min(1, g + w * 0.92);
-          const mb = Math.min(1, b + w * 0.88);
-          const lum = Math.max(mr, mg, mb);
-          const eff = level * lum;
-          node.coneMesh.visible = eff > 0.01;
-          node.coneMat.color.setRGB(mr, mg, mb);
-          node.coneMat.opacity = eff * 0.26;
-          node.spotMat.color.setRGB(mr, mg, mb);
-          node.spotMat.opacity = eff * 0.38;
-          node.spotMesh.visible = node.staticOnFloor && eff > 0.01;
-
-          if (node.lensMats.length === 4) {
-            node.lensMats[0].color.setRGB(0.16 + r * level * 0.84, 0.1, 0.1);
-            node.lensMats[1].color.setRGB(0.1, 0.16 + g * level * 0.84, 0.1);
-            node.lensMats[2].color.setRGB(0.1, 0.12, 0.16 + b * level * 0.84);
-            node.lensMats[3].color.setRGB(
-              0.16 + w * level * 0.84,
-              0.16 + w * level * 0.84,
-              0.16 + w * level * 0.8,
-            );
-          }
-        } else if (node.category === 'moving-head' && node.panPivot && node.tiltPivot) {
-          const panRaw = slotAt(ch, node.patch.address, 1);
-          const tiltRaw = slotAt(ch, node.patch.address, 3);
-          const dimRaw = slotAt(ch, node.patch.address, 6);
-          const strobe = slotAt(ch, node.patch.address, 7);
-          const colorRaw = slotAt(ch, node.patch.address, 8);
-          const wheelHex = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? 0xf5f5f0;
-
-          const shutterClosed = strobe < 4;
-          const strobeActive = (strobe >= 4 && strobe <= 103) || (strobe >= 108 && strobe <= 250);
-          const gate = shutterClosed
-            ? 0
-            : strobeActive
-              ? (() => {
-                  const hz =
-                    strobe <= 103
-                      ? 1 + ((strobe - 4) / 99) * 14
-                      : 6 + ((strobe - 108) / 142) * 10;
-                  const periodMs = 1000 / hz;
-                  return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
-                })()
-              : 1;
-          const level = (dimRaw / 255) * gate;
-          const angleKey = `${panRaw}:${tiltRaw}`;
-          const visualKey = `${angleKey}:${dimRaw}:${gate}:${wheelHex}`;
-          if (visualKey === node.lastVisualKey) continue;
-          node.lastVisualKey = visualKey;
-
-          node.coneMesh.visible = level > 0.01;
-          node.coneMat.color.setHex(wheelHex);
-          node.coneMat.opacity = level * 0.48;
-          node.spotMat.color.setHex(wheelHex);
-          node.spotMat.opacity = level * 0.56;
-          node.lensMats[0]?.color.setHex(level > 0.02 ? wheelHex : 0x35373e);
-
-          if (angleKey !== node.lastAngleKey) {
-            node.lastAngleKey = angleKey;
-            node.panPivot.rotation.y = (panRaw / 255 - 0.5) * Math.PI * 1.4;
-            node.tiltPivot.rotation.x = (tiltRaw / 255 - 0.5) * Math.PI * 0.75;
-            node.staticOnFloor = alignFloorSpot(node, level > 0.01, true);
-          } else {
+      const shouldInspectFixtures = ch !== lastChannelsRef || anyStrobing;
+      if (shouldInspectFixtures) {
+        lastChannelsRef = ch;
+        let nextStrobing = false;
+        for (const node of rigNodesRef.current) {
+          if (node.category === 'wash' || node.category === 'other') {
+            const dimRaw = slotAt(ch, node.patch.address, 1);
+            const strobe = slotAt(ch, node.patch.address, 2);
+            if (strobe >= 8 && dimRaw > 0) nextStrobing = true;
+            const gate =
+              strobe >= 8
+                ? (() => {
+                    const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
+                    return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                  })()
+                : 1;
+            const visualKey = `${dimRaw}:${gate}`;
+            if (visualKey === node.lastVisualKey) continue;
+            node.lastVisualKey = visualKey;
+            needsRender = true;
+            const level = (dimRaw / 255) * gate;
+            node.coneMesh.visible = level > 0.01;
+            node.coneMat.opacity = level * 0.24;
+            node.spotMat.opacity = level * 0.34;
             node.spotMesh.visible = node.staticOnFloor && level > 0.01;
+            node.lensMats[0]?.color.setRGB(
+              0.25 + level * 0.72,
+              0.25 + level * 0.62,
+              0.25 + level * 0.4,
+            );
+          } else if (node.category === 'par') {
+            const dimRaw = slotAt(ch, node.patch.address, 1);
+            const rRaw = slotAt(ch, node.patch.address, 2);
+            const gRaw = slotAt(ch, node.patch.address, 3);
+            const bRaw = slotAt(ch, node.patch.address, 4);
+            const wRaw = slotAt(ch, node.patch.address, 5);
+            const strobe = slotAt(ch, node.patch.address, 6);
+            if (strobe >= 8 && dimRaw > 0) nextStrobing = true;
+            const gate =
+              strobe >= 8
+                ? (() => {
+                    const periodMs = 1000 / (1 + ((strobe - 8) / 247) * 15);
+                    return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                  })()
+                : 1;
+            const visualKey = `${dimRaw}:${rRaw}:${gRaw}:${bRaw}:${wRaw}:${gate}`;
+            if (visualKey === node.lastVisualKey) continue;
+            node.lastVisualKey = visualKey;
+            needsRender = true;
+            const r = rRaw / 255;
+            const g = gRaw / 255;
+            const b = bRaw / 255;
+            const w = wRaw / 255;
+            const level = (dimRaw / 255) * gate;
+            const mr = Math.min(1, r + w * 0.92);
+            const mg = Math.min(1, g + w * 0.92);
+            const mb = Math.min(1, b + w * 0.88);
+            const lum = Math.max(mr, mg, mb);
+            const eff = level * lum;
+            node.coneMesh.visible = eff > 0.01;
+            node.coneMat.color.setRGB(mr, mg, mb);
+            node.coneMat.opacity = eff * 0.26;
+            node.spotMat.color.setRGB(mr, mg, mb);
+            node.spotMat.opacity = eff * 0.38;
+            node.spotMesh.visible = node.staticOnFloor && eff > 0.01;
+
+            if (node.lensMats.length === 4) {
+              node.lensMats[0].color.setRGB(0.16 + r * level * 0.84, 0.1, 0.1);
+              node.lensMats[1].color.setRGB(0.1, 0.16 + g * level * 0.84, 0.1);
+              node.lensMats[2].color.setRGB(0.1, 0.12, 0.16 + b * level * 0.84);
+              node.lensMats[3].color.setRGB(
+                0.16 + w * level * 0.84,
+                0.16 + w * level * 0.84,
+                0.16 + w * level * 0.8,
+              );
+            }
+          } else if (node.category === 'moving-head' && node.panPivot && node.tiltPivot) {
+            const panRaw = slotAt(ch, node.patch.address, 1);
+            const tiltRaw = slotAt(ch, node.patch.address, 3);
+            const dimRaw = slotAt(ch, node.patch.address, 6);
+            const strobe = slotAt(ch, node.patch.address, 7);
+            const colorRaw = slotAt(ch, node.patch.address, 8);
+            const wheelHex = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? 0xf5f5f0;
+
+            const shutterClosed = strobe < 4;
+            const strobeActive = (strobe >= 4 && strobe <= 103) || (strobe >= 108 && strobe <= 250);
+            if (strobeActive && dimRaw > 0) nextStrobing = true;
+            const gate = shutterClosed
+              ? 0
+              : strobeActive
+                ? (() => {
+                    const hz =
+                      strobe <= 103
+                        ? 1 + ((strobe - 4) / 99) * 14
+                        : 6 + ((strobe - 108) / 142) * 10;
+                    const periodMs = 1000 / hz;
+                    return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
+                  })()
+                : 1;
+            const level = (dimRaw / 255) * gate;
+            const angleKey = `${panRaw}:${tiltRaw}`;
+            const visualKey = `${angleKey}:${dimRaw}:${gate}:${wheelHex}`;
+            if (visualKey === node.lastVisualKey) continue;
+            node.lastVisualKey = visualKey;
+            needsRender = true;
+
+            node.coneMesh.visible = level > 0.01;
+            node.coneMat.color.setHex(wheelHex);
+            node.coneMat.opacity = level * 0.48;
+            node.spotMat.color.setHex(wheelHex);
+            node.spotMat.opacity = level * 0.56;
+            node.lensMats[0]?.color.setHex(level > 0.02 ? wheelHex : 0x35373e);
+
+            if (angleKey !== node.lastAngleKey) {
+              node.lastAngleKey = angleKey;
+              node.panPivot.rotation.y = (panRaw / 255 - 0.5) * Math.PI * 1.4;
+              node.tiltPivot.rotation.x = (tiltRaw / 255 - 0.5) * Math.PI * 0.75;
+              node.staticOnFloor = alignFloorSpot(node, level > 0.01, true);
+            } else {
+              node.spotMesh.visible = node.staticOnFloor && level > 0.01;
+            }
           }
         }
+        anyStrobing = nextStrobing;
       }
 
-      controls.update();
-      renderer.render(scene, camera);
+      if (isInteracting || now < dampingUntil) {
+        controls.update();
+      }
+      if (needsRender) {
+        needsRender = false;
+        renderer.render(scene, camera);
+      }
       rafId = requestAnimationFrame(render);
     };
     rafId = requestAnimationFrame(render);
@@ -727,6 +776,10 @@ export function Stage3DPreview({
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      controls.removeEventListener('change', markDirty);
+      controls.removeEventListener('start', onControlStart);
+      controls.removeEventListener('end', onControlEnd);
+      markDirtyRef.current = null;
       disposeGroup(dynamicGroup);
       beamFadeTex.dispose();
       spotFadeTex.dispose();
@@ -773,4 +826,4 @@ export function Stage3DPreview({
       <div ref={containerRef} className={`w-full ${heightClass} bg-[#0f0f10]`} />
     </div>
   );
-}
+});

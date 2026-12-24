@@ -84,6 +84,8 @@ pub struct Scene {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_hint_2: Option<String>,
     #[serde(default)]
     pub fade_ms: u64,
     #[serde(default)]
@@ -633,6 +635,7 @@ impl ShowFile {
                 id: id.to_string(),
                 name: name.to_string(),
                 color_hint: Some(hint.to_string()),
+                color_hint_2: None,
                 fade_ms: 0,
                 values,
                 raw_values: Vec::new(),
@@ -643,6 +646,7 @@ impl ShowFile {
             id: id.to_string(),
             name: name.to_string(),
             color_hint: Some("#E8D5B0".to_string()),
+            color_hint_2: None,
             fade_ms: 0,
             values: wash_ids
                 .iter()
@@ -668,6 +672,7 @@ impl ShowFile {
             id: "beam-home".to_string(),
             name: "Beam 定位白光".to_string(),
             color_hint: Some("#F5F5F0".to_string()),
+            color_hint_2: None,
             fade_ms: 0,
             values: beam_ids
                 .iter()
@@ -696,6 +701,7 @@ impl ShowFile {
                 id: "all-off".to_string(),
                 name: "全部歸零".to_string(),
                 color_hint: Some("#2A2A2D".to_string()),
+                color_hint_2: None,
                 fade_ms: 0,
                 values: Vec::new(),
                 raw_values: Vec::new(),

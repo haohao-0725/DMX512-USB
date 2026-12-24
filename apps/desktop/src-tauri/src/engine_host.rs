@@ -534,9 +534,10 @@ impl EngineHost {
                         id,
                         name,
                         color_hint,
+                        color_hint_2,
                         fade_ms,
                     } => {
-                        eng.capture_scene(id, name, color_hint, fade_ms)
+                        eng.capture_scene(id, name, color_hint, color_hint_2, fade_ms)
                             .map_err(|e| e.to_string())?;
                     }
                     EngineCommand::UpsertScene { scene } => {
@@ -544,6 +545,15 @@ impl EngineHost {
                     }
                     EngineCommand::DeleteScene { scene_id } => {
                         eng.delete_scene(&scene_id).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::UpsertChase { chase } => {
+                        eng.upsert_chase(chase).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::DeleteChase { chase_id } => {
+                        eng.delete_chase(&chase_id).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::ClearDirty { kind } => {
+                        eng.clear_dirty(&kind);
                     }
                     EngineCommand::StartChase { chase_id } => {
                         eng.start_chase(&chase_id, now_ms)

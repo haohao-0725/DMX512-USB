@@ -1,6 +1,6 @@
 use dmx_core::{
-    Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement, PatchFile,
-    PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
+    Chase, Cue, DmxAddress, EngineSnapshot, FixtureDefinition, FixtureGroup, FixturePlacement,
+    PatchFile, PatchedFixture, Scene, ShowFile, StageLayout, StageSupport, TimeSource, TimecodeFps,
     TimelineFile, TimelineScope, UniverseId,
 };
 use dmx_driver_api::{DeviceInfo, OutputStatus};
@@ -57,6 +57,8 @@ pub enum EngineCommand {
         id: String,
         name: String,
         color_hint: Option<String>,
+        #[serde(default)]
+        color_hint_2: Option<String>,
         fade_ms: u64,
     },
     UpsertScene {
@@ -64,6 +66,15 @@ pub enum EngineCommand {
     },
     DeleteScene {
         scene_id: String,
+    },
+    UpsertChase {
+        chase: Chase,
+    },
+    DeleteChase {
+        chase_id: String,
+    },
+    ClearDirty {
+        kind: String,
     },
     StartChase {
         chase_id: String,

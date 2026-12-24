@@ -126,28 +126,33 @@ export default function App() {
     return connRef.current.sendCommandChecked(cmd);
   };
 
-  // Global keyboard shortcuts (desktop only, ignores inputs/selects/buttons):
-  // Space = play/pause, ArrowLeft / ArrowRight = seek -5s / +5s.
+  // Global keyboard shortcuts (desktop only):
+  // Space = play/pause (even after clicking a button!), ArrowLeft / ArrowRight = seek -5s / +5s.
   useEffect(() => {
     if (isRemote) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (
+      const isTextField =
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
-        tag === 'BUTTON' ||
-        target?.isContentEditable
-      ) {
+        Boolean(target?.isContentEditable);
+      if (isTextField) {
         return;
       }
       const snap = snapshotRef.current;
       if (!snap) return;
       if (e.code === 'Space') {
+        // Prevent Space from re-activating the previously clicked button.
         e.preventDefault();
+        e.stopPropagation();
+        if (tag === 'BUTTON') {
+          target?.blur();
+        }
         sendCommand({ type: snap.engine.timelinePlaying ? 'timelinePause' : 'timelinePlay' });
       } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        if (tag === 'BUTTON') return;
         e.preventDefault();
         const deltaMs = e.code === 'ArrowRight' ? 5000 : -5000;
         const nextMs = Math.max(
@@ -160,8 +165,59 @@ export default function App() {
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isRemote]);
+
+  // Warn before closing the desktop window if Patch, Stage, or Timeline has unsaved edits.
+  useEffect(() => {
+    if (isRemote) return;
+    const getDirtyLabels = () => {
+      const eng = snapshotRef.current?.engine;
+      if (!eng) return [];
+      const items: string[] = [];
+      if (eng.dirtyPatch) items.push('Patch / 群組 / 場景 / 輪替');
+      if (eng.dirtyStage) items.push('3D 舞台場景');
+      if (eng.dirtyTimeline) items.push('燈表 / Cue / 時間碼');
+      return items;
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (getDirtyLabels().length > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    let unlisten: (() => void) | undefined;
+    let allowClose = false;
+    void (async () => {
+      if (typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)) {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const { confirm } = await import('@tauri-apps/plugin-dialog');
+        const win = getCurrentWindow();
+        unlisten = await win.onCloseRequested(async (event) => {
+          if (allowClose) return;
+          const dirty = getDirtyLabels();
+          if (dirty.length === 0) return;
+          event.preventDefault();
+          const ok = await confirm(
+            `以下項目尚有未儲存的變更：\n• ${dirty.join('\n• ')}\n\n確定要不儲存直接關閉嗎？`,
+            { title: '未儲存變更提醒', kind: 'warning', okLabel: '不儲存關閉', cancelLabel: '返回存檔' },
+          );
+          if (ok) {
+            allowClose = true;
+            await win.close();
+          }
+        });
+      }
+    })();
+
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      unlisten?.();
+    };
   }, [isRemote]);
 
   // Revoke object URL only when replaced or entire App unmounts.
@@ -270,25 +326,30 @@ export default function App() {
       const ctx = new AudioContext();
       const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
       const raw = decoded.getChannelData(0);
-      const buckets = 420;
+      const buckets = 1200;
       const step = Math.max(1, Math.floor(raw.length / buckets));
-      const rmsBuckets: number[] = [];
-      let maxRms = 0.0001;
+      const energyBuckets: number[] = [];
+      let maxEnergy = 0.0001;
       for (let i = 0; i < buckets; i++) {
         let sumSq = 0;
+        let peak = 0;
         const start = i * step;
         const end = Math.min(raw.length, start + step);
         const count = Math.max(1, end - start);
         for (let j = start; j < end; j++) {
           const sample = raw[j];
           sumSq += sample * sample;
+          const abs = Math.abs(sample);
+          if (abs > peak) peak = abs;
         }
         const rms = Math.sqrt(sumSq / count);
-        if (rms > maxRms) maxRms = rms;
-        rmsBuckets.push(rms);
+        // Blend RMS with peak transient so drum hits remain clearly visible even at 1x zoom.
+        const val = 0.72 * rms + 0.28 * peak;
+        if (val > maxEnergy) maxEnergy = val;
+        energyBuckets.push(val);
       }
       // Gentle gamma shaping keeps dynamic contrast legible even on loudness-war rock mixes.
-      const normalized = rmsBuckets.map((v) => Number(Math.pow(v / maxRms, 1.35).toFixed(3)));
+      const normalized = energyBuckets.map((v) => Number(Math.pow(v / maxEnergy, 1.35).toFixed(3)));
       sendCommand({
         type: 'setTimelineAudio',
         audio_file_name: fileName,
@@ -302,8 +363,8 @@ export default function App() {
       await ctx.close();
       setAudioNotice(
         filePath
-          ? '已連結音檔路徑並嵌入 420 筆 RMS 波形，另存燈表後下次開啟會自動載入。'
-          : '已嵌入 420 筆 RMS 波形，另存燈表時會一併寫入 .dmxtimeline.json。',
+          ? '已連結音檔路徑並嵌入 1200 筆高解析 RMS 波形，另存燈表後下次開啟會自動載入。'
+          : '已嵌入 1200 筆高解析 RMS 波形，另存燈表時會一併寫入 .dmxtimeline.json。',
       );
     } catch {
       sendCommand({

@@ -164,11 +164,11 @@ export function TimelineView({
       const waveH = cssH - waveTop - 16;
       if (peaks.length > 0) {
         const barStep = cssW / peaks.length;
-        const barW = Math.max(1.5, barStep - 1);
-        ctx.fillStyle = 'rgba(161,161,166,0.48)';
+        const barW = Math.max(0.9, barStep > 2 ? barStep - 0.8 : barStep);
+        ctx.fillStyle = 'rgba(161,161,166,0.55)';
         for (let i = 0; i < peaks.length; i++) {
-          const amp = Math.max(2, peaks[i] * waveH);
-          const x = Math.round(i * barStep);
+          const amp = Math.max(1.5, peaks[i] * waveH);
+          const x = i * barStep;
           const y = waveTop + (waveH - amp) / 2;
           ctx.fillRect(x, y, barW, amp);
         }
@@ -813,10 +813,14 @@ export function TimelineView({
                 min={0}
                 step={100}
                 decimals={0}
-                title="淡入時間 Fade ms"
+                title="此 Cue 啟動時的淡入／交叉過渡時間 Fade ms（同時套用到底層場景與 FX 效果層）"
                 onCommit={setCueFadeMs}
               />
             </div>
+
+            <p className="text-[10px] text-[#85858b] leading-snug">
+              Fade ms 會同時控制底層場景與 FX 效果層的淡入／交叉過渡時間（例如 10000 ms 會從前一個狀態用 10 秒平順漸變到本 Cue）。
+            </p>
 
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] text-[#85858b] shrink-0">底層場景</span>

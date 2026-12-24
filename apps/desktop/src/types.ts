@@ -105,6 +105,7 @@ export interface Scene {
   id: string;
   name: string;
   colorHint?: string;
+  colorHint2?: string;
   fadeMs: number;
   values: SceneValue[];
   rawValues?: RawChannelValue[];
@@ -310,6 +311,9 @@ export interface EngineSnapshot {
   timecodeFormatted: string;
   timeSource: TimeSource;
   timelineScope: TimelineScope;
+  dirtyPatch: boolean;
+  dirtyStage: boolean;
+  dirtyTimeline: boolean;
   groupLevels: Record<string, number>;
   outputChannels: number[];
   manualTargets: Record<string, number>;
@@ -348,10 +352,14 @@ export type EngineCommand =
       id: string;
       name: string;
       color_hint?: string | null;
+      color_hint_2?: string | null;
       fade_ms: number;
     }
   | { type: 'upsertScene'; scene: Scene }
   | { type: 'deleteScene'; scene_id: string }
+  | { type: 'upsertChase'; chase: Chase }
+  | { type: 'deleteChase'; chase_id: string }
+  | { type: 'clearDirty'; kind: string }
   | { type: 'startChase'; chase_id: string }
   | { type: 'stopChase' }
   | { type: 'setChaseInterval'; interval_ms: number }

@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Plus, Save, Trash2 } from 'lucide-react';
-import type { ConsoleConnection } from '../client';
+import { useRef, useState } from 'react';
+import { FolderOpen, Plus, Save, Trash2 } from 'lucide-react';
+import { isTauriRuntime, type ConsoleConnection } from '../client';
 import { NumericInput } from '../components/NumericInput';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import type {
@@ -27,6 +27,7 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
   const { stage, show, outputChannels } = snapshot.engine;
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>(show.patch[0]?.id ?? '');
   const [notice, setNotice] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const selectedFixture =
     show.patch.find((p) => p.id === selectedFixtureId) ?? show.patch[0] ?? null;
@@ -117,6 +118,27 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
     else if (res.error) setNotice(res.error);
   };
 
+  const handleImportStage = async () => {
+    setNotice(null);
+    if (isTauriRuntime()) {
+      const res = await connection.loadProjectFileWithDialog();
+      if (res.ok) setNotice('已匯入 3D 舞台場景檔。');
+      else if (res.error) setNotice(res.error);
+      return;
+    }
+    importInputRef.current?.click();
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const res = await connection.importAnyText(text);
+    if (res.ok) setNotice(`已匯入：${file.name}`);
+    else setNotice(res.error ?? '匯入 3D 場景失敗。');
+    e.target.value = '';
+  };
+
   return (
     <div className="flex flex-col gap-4 p-4 max-w-[1600px] mx-auto w-full">
       <div className="surface-card p-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -137,14 +159,31 @@ export function StageEditorView({ snapshot, connection, onCommand }: StageEditor
             套用：雙層 Truss
           </button>
         </div>
-        <button
-          type="button"
-          onClick={handleSaveStage}
-          className="h-8 px-3 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Save size={14} strokeWidth={1.5} />
-          另存 3D 場景（.dmxstage.json）
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleImportStage()}
+            className="h-8 px-3 rounded-md bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#ededed] text-xs inline-flex items-center gap-1.5 hover:bg-[#2d2d30] cursor-pointer"
+          >
+            <FolderOpen size={14} strokeWidth={1.5} />
+            匯入 3D 場景
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={(e) => void handleImportFileChange(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={handleSaveStage}
+            className="h-8 px-3 rounded-md bg-[#ededed] text-[#141415] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Save size={14} strokeWidth={1.5} />
+            另存 3D 場景（.dmxstage.json）
+          </button>
+        </div>
       </div>
 
       {notice ? (

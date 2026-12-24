@@ -198,6 +198,7 @@ export function createConsoleConnection(
         });
         if (!path) return { ok: false };
         await invoke('save_show_file', { path, json });
+        sendCommand({ type: 'clearDirty', kind });
         return { ok: true, path };
       }
       const res = await fetch(`${apiBase}/api/export/${kind}`);
@@ -210,6 +211,7 @@ export function createConsoleConnection(
       a.download = defaultName;
       a.click();
       URL.revokeObjectURL(url);
+      sendCommand({ type: 'clearDirty', kind });
       return { ok: true, path: defaultName };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

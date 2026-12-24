@@ -1,14 +1,16 @@
 import { useRef, useState } from 'react';
-import { Box, Camera, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
+import { Box, Camera, Palette, Play, Plus, Square, Trash2, Unlink } from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { FixturePreviewStrip } from '../components/FixturePreviewStrip';
 import { NumericInput } from '../components/NumericInput';
+import { SceneSwatch } from '../components/SceneSwatch';
 import { Stage3DPreview } from '../components/Stage3DPreview';
 import { useTapTempo } from '../hooks/useTapTempo';
 import {
   CHANNEL_ROLE_LABELS,
   isFixtureInTimelineScope,
   type ChannelRole,
+  type Chase,
   type ConsoleSnapshot,
   type DisplayUnit,
   type EngineCommand,
@@ -70,11 +72,24 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
   const [grpRole, setGrpRole] = useState<ChannelRole>('dimmer');
   const [grpFixtureIds, setGrpFixtureIds] = useState<string[]>([]);
 
-  // Custom scene capture state
+  // Custom scene capture state (single or dual color tag)
   const [showSceneEditor, setShowSceneEditor] = useState(false);
   const [sceneName, setSceneName] = useState('自訂場景 1');
   const [sceneColor, setSceneColor] = useState('#d9922e');
+  const [sceneDualColor, setSceneDualColor] = useState(false);
+  const [sceneColor2, setSceneColor2] = useState('#3b7ddd');
   const [sceneFadeMs, setSceneFadeMs] = useState(0);
+
+  // Custom chase editor state
+  const [showChaseEditor, setShowChaseEditor] = useState(false);
+  const [chaseName, setChaseName] = useState('自訂輪替 1');
+  const [chaseSteps, setChaseSteps] = useState<string[]>([]);
+  const [chaseTransition, setChaseTransition] = useState<'cut' | 'fade'>('fade');
+  const [chaseFadeMs, setChaseFadeMs] = useState(400);
+
+  // Color picker -> RGBW converter state
+  const [pickedHex, setPickedHex] = useState('#ff8822');
+  const [extractWhite, setExtractWhite] = useState(true);
 
   const handleSelectFixture = (
     id: string,
@@ -179,10 +194,77 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
       id: `scene-${Date.now()}`,
       name: sceneName.trim(),
       color_hint: sceneColor,
+      color_hint_2: sceneDualColor ? sceneColor2 : null,
       fade_ms: Number(sceneFadeMs),
     });
     setSceneName(`自訂場景 ${show.scenes.length + 1}`);
     setShowSceneEditor(false);
+  };
+
+  const handleSaveChase = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chaseName.trim() || chaseSteps.length < 2) return;
+    const chase: Chase = {
+      id: `chase-${Date.now()}`,
+      name: chaseName.trim(),
+      stepSceneIds: chaseSteps,
+      intervalMs: chaseInterval,
+      bpm: chaseBpm,
+      fadeMs: chaseTransition === 'fade' ? Math.max(80, Number(chaseFadeMs)) : 0,
+    };
+    onCommand({ type: 'upsertChase', chase });
+    setChaseName(`自訂輪替 ${show.chases.length + 2}`);
+    setChaseSteps([]);
+    setShowChaseEditor(false);
+  };
+
+  const redCh = primaryMode?.channels.find((c) => c.role === 'red');
+  const greenCh = primaryMode?.channels.find((c) => c.role === 'green');
+  const blueCh = primaryMode?.channels.find((c) => c.role === 'blue');
+  const whiteCh = primaryMode?.channels.find((c) => c.role === 'white');
+  const dimmerCh = primaryMode?.channels.find((c) => c.role === 'dimmer');
+  const supportsRgbPicker = Boolean(redCh && greenCh && blueCh);
+
+  const convertHexToRgbw = (hex: string, autoW: boolean) => {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) || 0;
+    const g = parseInt(clean.slice(2, 4), 16) || 0;
+    const b = parseInt(clean.slice(4, 6), 16) || 0;
+    if (!autoW || !whiteCh) return { r, g, b, w: 0 };
+    const w = Math.min(r, g, b);
+    return { r: r - w, g: g - w, b: b - w, w };
+  };
+
+  const previewRgbw = convertHexToRgbw(pickedHex, extractWhite);
+
+  const applyPickedColor = (hex = pickedHex, autoW = extractWhite) => {
+    if (!supportsRgbPicker || compatibleIds.length === 0) return;
+    const { r, g, b, w } = convertHexToRgbw(hex, autoW);
+    if (dimmerCh) {
+      const firstDim = primaryFixture
+        ? (outputChannels[primaryFixture.address - 1 + dimmerCh.index - 1] ?? 0)
+        : 0;
+      if (firstDim < 10) {
+        onCommand({
+          type: 'setFixturesChannel',
+          fixture_ids: compatibleIds,
+          channel_offset: dimmerCh.index,
+          value: 255,
+        });
+      }
+    }
+    if (redCh) {
+      onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: redCh.index, value: r });
+    }
+    if (greenCh) {
+      onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: greenCh.index, value: g });
+    }
+    if (blueCh) {
+      onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: blueCh.index, value: b });
+    }
+    if (whiteCh) {
+      onCommand({ type: 'setFixturesChannel', fixture_ids: compatibleIds, channel_offset: whiteCh.index, value: w });
+    }
   };
 
   if (show.patch.length === 0) {
@@ -440,6 +522,58 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                 </div>
               ) : null}
 
+              {supportsRgbPicker ? (
+                <div className="mb-3 rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Palette size={14} strokeWidth={1.5} className="text-[#a1a1a6]" />
+                    <span className="text-[#a1a1a6]">顏色選取器</span>
+                    <input
+                      type="color"
+                      value={pickedHex}
+                      onChange={(e) => setPickedHex(e.target.value)}
+                      className="h-7 w-9 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] cursor-pointer"
+                      aria-label="選擇 RGBW 目標顏色"
+                    />
+                    {['#ff4444', '#ff9922', '#ffdd55', '#38d878', '#22ccff', '#3b7ddd', '#cc44ff', '#ffffff'].map((sw) => (
+                      <button
+                        key={sw}
+                        type="button"
+                        onClick={() => {
+                          setPickedHex(sw);
+                          applyPickedColor(sw, extractWhite);
+                        }}
+                        className="h-5 w-5 rounded-sm border border-[rgba(255,255,255,0.2)] cursor-pointer"
+                        style={{ backgroundColor: sw }}
+                        title={`直接套用 ${sw}`}
+                      />
+                    ))}
+                    {whiteCh ? (
+                      <label className="inline-flex items-center gap-1 text-[11px] text-[#a1a1a6] cursor-pointer ml-1">
+                        <input
+                          type="checkbox"
+                          checked={extractWhite}
+                          onChange={(e) => setExtractWhite(e.target.checked)}
+                          className="accent-[#d9922e]"
+                        />
+                        自動換算 W 白光
+                      </label>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num text-[11px] text-[#85858b]">
+                      R{previewRgbw.r} G{previewRgbw.g} B{previewRgbw.b}{whiteCh ? ` W${previewRgbw.w}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => applyPickedColor()}
+                      className="h-7 px-2.5 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer"
+                    >
+                      套用顏色
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="flex gap-3 overflow-x-auto pb-2">
                 {primaryMode.channels.map((ch) => {
                   const address = primaryFixture.address + ch.index - 1;
@@ -503,37 +637,67 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
             {showSceneEditor ? (
               <form
                 onSubmit={handleCaptureScene}
-                className="rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-3 grid grid-cols-[1fr_76px_48px_auto] gap-2 items-center text-xs"
+                className="rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-3 flex flex-col gap-2 text-xs"
               >
-                <input
-                  placeholder="場景名稱"
-                  value={sceneName}
-                  onChange={(e) => setSceneName(e.target.value)}
-                  className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
-                  required
-                />
-                <input
-                  type="number"
-                  min={0}
-                  step={100}
-                  value={sceneFadeMs}
-                  onChange={(e) => setSceneFadeMs(Number(e.target.value))}
-                  title="預設淡入 ms"
-                  className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-1.5 font-mono-num text-[#ededed]"
-                />
-                <input
-                  type="color"
-                  value={sceneColor}
-                  onChange={(e) => setSceneColor(e.target.value)}
-                  className="h-8 w-full rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] cursor-pointer"
-                  title="場景色標"
-                />
-                <button
-                  type="submit"
-                  className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer"
-                >
-                  存成場景
-                </button>
+                <div className="grid grid-cols-[1fr_76px_auto] gap-2 items-center">
+                  <input
+                    placeholder="場景名稱"
+                    value={sceneName}
+                    onChange={(e) => setSceneName(e.target.value)}
+                    className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
+                    required
+                  />
+                  <NumericInput
+                    value={sceneFadeMs}
+                    min={0}
+                    step={100}
+                    decimals={0}
+                    title="預設淡入 ms"
+                    onCommit={setSceneFadeMs}
+                  />
+                  <button
+                    type="submit"
+                    className="h-8 px-3 rounded bg-[#ededed] text-[#141415] font-medium cursor-pointer"
+                  >
+                    存成場景
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-1.5 text-[#a1a1a6]">
+                    <span>色標 1</span>
+                    <input
+                      type="color"
+                      value={sceneColor}
+                      onChange={(e) => setSceneColor(e.target.value)}
+                      className="h-7 w-9 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] cursor-pointer"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[#a1a1a6] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sceneDualColor}
+                      onChange={(e) => setSceneDualColor(e.target.checked)}
+                      className="accent-[#d9922e]"
+                    />
+                    <span>雙色標籤</span>
+                  </label>
+                  {sceneDualColor ? (
+                    <label className="inline-flex items-center gap-1.5 text-[#a1a1a6]">
+                      <span>色標 2</span>
+                      <input
+                        type="color"
+                        value={sceneColor2}
+                        onChange={(e) => setSceneColor2(e.target.value)}
+                        className="h-7 w-9 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] cursor-pointer"
+                      />
+                    </label>
+                  ) : null}
+                  <SceneSwatch
+                    color1={sceneColor}
+                    color2={sceneDualColor ? sceneColor2 : undefined}
+                    sizeClass="h-5 w-5"
+                  />
+                </div>
               </form>
             ) : null}
 
@@ -548,7 +712,7 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                         onCommand({
                           type: 'recallScene',
                           scene_id: scene.id,
-                          fade_ms: scene.fadeMs,
+                          fade_ms: engine.autoFadeEnabled ? engine.autoFadeMs : scene.fadeMs,
                         })
                       }
                       className={`w-full flex items-center gap-2.5 rounded-lg px-3 min-h-[44px] border text-left transition-colors cursor-pointer ${
@@ -557,9 +721,10 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
                           : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#1e1e20]'
                       }`}
                     >
-                      <span
-                        className="h-3.5 w-3.5 rounded-sm border border-[rgba(255,255,255,0.16)] shrink-0"
-                        style={{ backgroundColor: scene.colorHint ?? '#52525b' }}
+                      <SceneSwatch
+                        color1={scene.colorHint}
+                        color2={scene.colorHint2}
+                        sizeClass="h-4 w-4"
                       />
                       <span className="text-[13px] font-medium truncate">{scene.name}</span>
                     </button>
@@ -584,57 +749,150 @@ export function LiveView({ snapshot, unit, onCommand }: LiveViewProps) {
           >
             <div className="flex items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-[#ededed]">彩燈換色輪替</h2>
+                <h2 className="text-sm font-semibold text-[#ededed]">場景輪替（Chase）</h2>
                 {timelineLocked ? (
                   <span className="text-[11px] rounded bg-[rgba(217,146,46,0.2)] text-[#d9922e] px-2 py-0.5">
                     燈表播放控管中
                   </span>
                 ) : null}
               </div>
-              {engine.activeChaseId ? (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onCommand({ type: 'stopChase' })}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] px-3 h-9 text-xs text-[#ededed] hover:bg-[#2c2c2f] transition-colors cursor-pointer"
+                  onClick={() => setShowChaseEditor((v) => !v)}
+                  className="h-8 px-2.5 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] text-xs text-[#ededed] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Square size={14} strokeWidth={1.5} />
-                  <span>停止</span>
+                  <Plus size={13} strokeWidth={1.5} />
+                  {showChaseEditor ? '收合' : '自訂輪替'}
                 </button>
-              ) : null}
+                {engine.activeChaseId ? (
+                  <button
+                    type="button"
+                    onClick={() => onCommand({ type: 'stopChase' })}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#232325] border border-[rgba(237,237,237,0.12)] px-3 h-8 text-xs text-[#ededed] hover:bg-[#2c2c2f] transition-colors cursor-pointer"
+                  >
+                    <Square size={14} strokeWidth={1.5} />
+                    <span>停止</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
+
+            {showChaseEditor ? (
+              <form
+                onSubmit={handleSaveChase}
+                className="mb-3 rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] p-3 flex flex-col gap-2 text-xs"
+              >
+                <div className="grid grid-cols-[1fr_112px_72px] gap-2 items-center">
+                  <input
+                    placeholder="輪替名稱（如：紅藍漸變）"
+                    value={chaseName}
+                    onChange={(e) => setChaseName(e.target.value)}
+                    className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-2 text-[#ededed]"
+                    required
+                  />
+                  <select
+                    value={chaseTransition}
+                    onChange={(e) => setChaseTransition(e.target.value as 'cut' | 'fade')}
+                    className="h-8 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] px-1.5 text-[#ededed]"
+                  >
+                    <option value="fade">漸變輪替</option>
+                    <option value="cut">切換輪替（硬切）</option>
+                  </select>
+                  <NumericInput
+                    value={chaseTransition === 'fade' ? chaseFadeMs : 0}
+                    min={0}
+                    step={100}
+                    decimals={0}
+                    title="漸變過渡 ms（硬切時忽略）"
+                    onCommit={setChaseFadeMs}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {show.scenes
+                    .filter((s) => s.id !== 'all-off')
+                    .map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setChaseSteps((prev) => [...prev, s.id])}
+                        className="h-7 px-2 rounded bg-[#232325] border border-[rgba(237,237,237,0.1)] text-[#ededed] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <SceneSwatch color1={s.colorHint} color2={s.colorHint2} sizeClass="h-3 w-3" />
+                        <span>{s.name}</span>
+                      </button>
+                    ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#a1a1a6]">
+                  <span className="truncate">
+                    步驟順序（{chaseSteps.length}）：
+                    {chaseSteps.length === 0
+                      ? ' 請點擊上方場景加入（至少 2 步）'
+                      : chaseSteps.map((id) => show.scenes.find((s) => s.id === id)?.name ?? id).join(' → ')}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {chaseSteps.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setChaseSteps([])}
+                        className="h-7 px-2 rounded bg-[#232325] text-[#85858b] cursor-pointer"
+                      >
+                        清空
+                      </button>
+                    ) : null}
+                    <button
+                      type="submit"
+                      disabled={chaseSteps.length < 2}
+                      className="h-7 px-3 rounded bg-[#ededed] text-[#141415] font-medium disabled:opacity-40 cursor-pointer"
+                    >
+                      儲存輪替
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : null}
 
             <div className="flex flex-col gap-2 mb-4">
               {show.chases.map((chase) => {
                 const running = engine.activeChaseId === chase.id;
                 return (
-                  <button
-                    key={chase.id}
-                    type="button"
-                    onClick={() =>
-                      running
-                        ? onCommand({ type: 'stopChase' })
-                        : onCommand({ type: 'startChase', chase_id: chase.id })
-                    }
-                    className={`flex items-center justify-between gap-3 rounded-lg px-3 min-h-[44px] border transition-colors cursor-pointer ${
-                      running
-                        ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
-                        : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#1e1e20]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      {running ? (
-                        <Square size={14} strokeWidth={1.5} className="text-[#d9922e] shrink-0" />
-                      ) : (
-                        <Play size={14} strokeWidth={1.5} className="shrink-0" />
-                      )}
-                      <span className="text-[13px] font-medium truncate">{chase.name}</span>
-                    </span>
-                    <span className="font-mono-num text-xs text-[#85858b] shrink-0">
-                      {running
-                        ? `步驟 ${engine.chaseStepIndex + 1}/${chase.stepSceneIds.length} · ${chaseBpm} BPM`
-                        : `${chase.stepSceneIds.length} 步`}
-                    </span>
-                  </button>
+                  <div key={chase.id} className="relative group/chase">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        running
+                          ? onCommand({ type: 'stopChase' })
+                          : onCommand({ type: 'startChase', chase_id: chase.id })
+                      }
+                      className={`w-full flex items-center justify-between gap-3 rounded-lg px-3 min-h-[44px] border transition-colors cursor-pointer ${
+                        running
+                          ? 'bg-[#232325] border-[#d9922e] text-[#ededed]'
+                          : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6] hover:text-[#ededed] hover:bg-[#1e1e20]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {running ? (
+                          <Square size={14} strokeWidth={1.5} className="text-[#d9922e] shrink-0" />
+                        ) : (
+                          <Play size={14} strokeWidth={1.5} className="shrink-0" />
+                        )}
+                        <span className="text-[13px] font-medium truncate">{chase.name}</span>
+                      </span>
+                      <span className="font-mono-num text-xs text-[#85858b] shrink-0">
+                        {running
+                          ? `步驟 ${engine.chaseStepIndex + 1}/${chase.stepSceneIds.length} · ${chaseBpm} BPM`
+                          : `${chase.stepSceneIds.length} 步 · ${chase.fadeMs > 0 ? `漸變 ${chase.fadeMs}ms` : '硬切'}`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCommand({ type: 'deleteChase', chase_id: chase.id })}
+                      className="absolute -top-1 -right-1 h-5 w-5 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#85858b] hover:text-[#e5484d] hidden group-hover/chase:inline-flex items-center justify-center cursor-pointer"
+                      title="刪除輪替"
+                    >
+                      <Trash2 size={11} strokeWidth={1.5} />
+                    </button>
+                  </div>
                 );
               })}
             </div>

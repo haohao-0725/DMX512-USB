@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Eraser, Maximize2, Minimize2, Play, Plus, Square, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  Pencil,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import { Fader } from '../components/Fader';
 import { HoldButton } from '../components/HoldButton';
 import { SceneSwatch } from '../components/SceneSwatch';
@@ -9,6 +20,7 @@ import {
   type ConsoleSnapshot,
   type DisplayUnit,
   type EngineCommand,
+  type RemotePage,
 } from '../types';
 
 interface RemoteViewProps {
@@ -18,41 +30,54 @@ interface RemoteViewProps {
   onExitPreview?: () => void;
 }
 
-interface CustomRemotePage {
-  id: string;
-  name: string;
-  groupIds: string[];
-  fixtureIds: string[];
-}
-
 const SCALE_OPTIONS = [0.9, 1, 1.15, 1.3] as const;
 const FADE_PRESETS_MS = [500, 1000, 2000, 3000, 5000] as const;
 const SCALE_STORAGE_KEY = 'dmx512usb-remote-scale';
-const PAGES_STORAGE_KEY = 'dmx512usb-remote-pages';
+const LEGACY_PAGES_STORAGE_KEY = 'dmx512usb-remote-pages';
 
-function loadSavedPages(): CustomRemotePage[] {
+function loadLegacyPages(): RemotePage[] {
   try {
-    const raw = localStorage.getItem(PAGES_STORAGE_KEY);
+    const raw = localStorage.getItem(LEGACY_PAGES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is RemotePage =>
+        Boolean(p) &&
+        typeof p.id === 'string' &&
+        typeof p.name === 'string' &&
+        Array.isArray(p.groupIds) &&
+        Array.isArray(p.fixtureIds),
+    );
   } catch {
     return [];
   }
 }
 
+function moveItem<T>(list: T[], index: number, delta: number): T[] {
+  const nextIdx = index + delta;
+  if (nextIdx < 0 || nextIdx >= list.length) return list;
+  const copy = list.slice();
+  const [item] = copy.splice(index, 1);
+  copy.splice(nextIdx, 0, item);
+  return copy;
+}
+
 /**
  * Touch-first LAN tablet remote view served at `/remote`.
  * Syncs timeline playback locks, applies auto-fade to scene transitions,
- * supports custom multi-page fader tabs, and scrolls horizontally when crowded.
+ * persists custom editable multi-page fader tabs on the host computer,
+ * and scrolls horizontally when crowded.
  */
 export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteViewProps) {
+  const customPages = snapshot.remotePages ?? [];
   const [activeTab, setActiveTab] = useState<string>('groups');
-  const [customPages, setCustomPages] = useState<CustomRemotePage[]>(loadSavedPages);
   const [showPageEditor, setShowPageEditor] = useState(false);
-  const [newPageName, setNewPageName] = useState('我的分頁 1');
-  const [newPageGroupIds, setNewPageGroupIds] = useState<string[]>([]);
-  const [newPageFixtureIds, setNewPageFixtureIds] = useState<string[]>([]);
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [pageNameInput, setPageNameInput] = useState('我的分頁 1');
+  const [pageGroupIds, setPageGroupIds] = useState<string[]>([]);
+  const [pageFixtureIds, setPageFixtureIds] = useState<string[]>([]);
+  const migratedRef = useRef(false);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fsSupported] = useState(
@@ -74,14 +99,34 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
-  const persistPages = (next: CustomRemotePage[]) => {
-    setCustomPages(next);
-    try {
-      localStorage.setItem(PAGES_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore private browsing storage restrictions.
+  // One-time migration from legacy browser localStorage pages to host-persisted storage.
+  useEffect(() => {
+    if (migratedRef.current) return;
+    migratedRef.current = true;
+    const legacy = loadLegacyPages();
+    if (legacy.length > 0 && customPages.length === 0) {
+      for (const page of legacy) {
+        onCommand({ type: 'upsertRemotePage', page });
+      }
+      try {
+        localStorage.removeItem(LEGACY_PAGES_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
     }
-  };
+  }, [customPages.length, onCommand]);
+
+  // Fall back to default tab if the active custom page was deleted from another client.
+  useEffect(() => {
+    if (
+      activeTab !== 'groups' &&
+      activeTab !== 'rgbw' &&
+      activeTab !== 'wash' &&
+      !customPages.some((p) => p.id === activeTab)
+    ) {
+      setActiveTab('groups');
+    }
+  }, [activeTab, customPages]);
 
   const toggleFullscreen = async () => {
     setFsHint(null);
@@ -139,30 +184,51 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
     { label: '閃爍', offset: 6, color: '#a1a1a6' },
   ];
 
-  const handleSaveCustomPage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPageName.trim() || (newPageGroupIds.length === 0 && newPageFixtureIds.length === 0)) {
+  const openCreatePageEditor = () => {
+    if (showPageEditor && !editingPageId) {
+      setShowPageEditor(false);
       return;
     }
-    const page: CustomRemotePage = {
-      id: `pg-${Date.now()}`,
-      name: newPageName.trim(),
-      groupIds: newPageGroupIds,
-      fixtureIds: newPageFixtureIds,
-    };
-    const next = [...customPages, page];
-    persistPages(next);
-    setActiveTab(page.id);
-    setNewPageName(`我的分頁 ${next.length + 1}`);
-    setNewPageGroupIds([]);
-    setNewPageFixtureIds([]);
+    setEditingPageId(null);
+    setPageNameInput(`我的分頁 ${customPages.length + 1}`);
+    setPageGroupIds([]);
+    setPageFixtureIds([]);
+    setShowPageEditor(true);
+  };
+
+  const openEditPageEditor = (page: RemotePage) => {
+    setEditingPageId(page.id);
+    setPageNameInput(page.name);
+    setPageGroupIds(page.groupIds.slice());
+    setPageFixtureIds(page.fixtureIds.slice());
+    setShowPageEditor(true);
+  };
+
+  const closePageEditor = () => {
     setShowPageEditor(false);
+    setEditingPageId(null);
+  };
+
+  const handleSaveCustomPage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pageNameInput.trim() || (pageGroupIds.length === 0 && pageFixtureIds.length === 0)) {
+      return;
+    }
+    const page: RemotePage = {
+      id: editingPageId ?? `pg-${Date.now()}`,
+      name: pageNameInput.trim(),
+      groupIds: pageGroupIds,
+      fixtureIds: pageFixtureIds,
+    };
+    onCommand({ type: 'upsertRemotePage', page });
+    setActiveTab(page.id);
+    closePageEditor();
   };
 
   const deleteCustomPage = (pageId: string) => {
-    const next = customPages.filter((p) => p.id !== pageId);
-    persistPages(next);
+    onCommand({ type: 'deleteRemotePage', page_id: pageId });
     if (activeTab === pageId) setActiveTab('groups');
+    closePageEditor();
   };
 
   const activeCustomPage = customPages.find((p) => p.id === activeTab);
@@ -219,35 +285,35 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
           ))}
 
           {customPages.map((pg) => (
-            <div key={pg.id} className="inline-flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab(pg.id)}
-                className={`min-h-[44px] px-3 rounded-md text-sm font-medium whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                  activeTab === pg.id
-                    ? 'bg-[#232325] text-[#ededed] border border-[#d9922e]'
-                    : 'text-[#a1a1a6] border border-transparent'
-                }`}
-              >
-                <span>{pg.name}</span>
-                {activeTab === pg.id ? (
-                  <Trash2
-                    size={13}
-                    strokeWidth={1.5}
-                    className="text-[#85858b] hover:text-[#e5484d]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteCustomPage(pg.id);
-                    }}
-                  />
-                ) : null}
-              </button>
-            </div>
+            <button
+              key={pg.id}
+              type="button"
+              onClick={() => setActiveTab(pg.id)}
+              className={`min-h-[44px] px-3.5 rounded-md text-sm font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                activeTab === pg.id
+                  ? 'bg-[#232325] text-[#ededed] border border-[#d9922e]'
+                  : 'text-[#a1a1a6] border border-transparent'
+              }`}
+            >
+              {pg.name}
+            </button>
           ))}
+
+          {activeCustomPage ? (
+            <button
+              type="button"
+              onClick={() => openEditPageEditor(activeCustomPage)}
+              className="min-h-[44px] px-3 rounded-md text-xs text-[#ededed] bg-[#232325] border border-[rgba(217,146,46,0.45)] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
+              title="編輯目前自訂分頁的名稱、軌道與順序"
+            >
+              <Pencil size={13} strokeWidth={1.5} />
+              編輯分頁
+            </button>
+          ) : null}
 
           <button
             type="button"
-            onClick={() => setShowPageEditor((v) => !v)}
+            onClick={openCreatePageEditor}
             className="min-h-[44px] px-3 rounded-md text-xs text-[#ededed] bg-[#232325] border border-[rgba(237,237,237,0.12)] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
           >
             <Plus size={14} strokeWidth={1.5} />
@@ -314,66 +380,101 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
         </div>
       </div>
 
-      {/* Custom Tablet Page Builder */}
+      {/* Custom Tablet Page Builder / Editor (Persisted on Host) */}
       {showPageEditor ? (
         <form
           onSubmit={handleSaveCustomPage}
-          className="surface-card p-4 flex flex-col gap-3 text-xs"
+          className="surface-card p-4 flex flex-col gap-3 text-xs border border-[rgba(217,146,46,0.35)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-[#ededed]">
+              {editingPageId ? '編輯自訂分頁' : '新增自訂分頁'}
+            </span>
+            <span className="text-[11px] text-[#85858b]">
+              設定會自動儲存於主控電腦（所有平板共用，重開軟體與切換 Wi-Fi 皆保留）
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <input
-              value={newPageName}
-              onChange={(e) => setNewPageName(e.target.value)}
+              value={pageNameInput}
+              onChange={(e) => setPageNameInput(e.target.value)}
               placeholder="分頁名稱（如：主唱區／彩燈）"
-              className="h-9 flex-1 min-w-[200px] rounded bg-[#141415] border border-[rgba(237,237,237,0.12)] px-3 text-sm text-[#ededed]"
+              className="h-10 flex-1 min-w-[200px] rounded bg-[#141415] border border-[rgba(237,237,237,0.12)] px-3 text-sm text-[#ededed]"
               required
             />
-            <button
-              type="submit"
-              disabled={newPageGroupIds.length === 0 && newPageFixtureIds.length === 0}
-              className="h-9 px-4 rounded bg-[#ededed] text-[#141415] font-medium disabled:opacity-40 cursor-pointer"
-            >
-              建立分頁（{newPageGroupIds.length + newPageFixtureIds.length} 軌）
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {editingPageId ? (
+                <HoldButton
+                  label="刪除此分頁"
+                  holdingLabel="按住刪除"
+                  className="min-h-[40px]"
+                  icon={<Trash2 size={14} strokeWidth={1.5} />}
+                  onConfirm={() => deleteCustomPage(editingPageId)}
+                />
+              ) : null}
+              <button
+                type="button"
+                onClick={closePageEditor}
+                className="h-10 px-3 rounded bg-[#232325] border border-[rgba(237,237,237,0.12)] text-[#a1a1a6] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={pageGroupIds.length === 0 && pageFixtureIds.length === 0}
+                className="h-10 px-4 rounded bg-[#ededed] text-[#141415] font-medium disabled:opacity-40 cursor-pointer"
+              >
+                {editingPageId
+                  ? `儲存變更（${pageGroupIds.length + pageFixtureIds.length} 軌）`
+                  : `建立分頁（${pageGroupIds.length + pageFixtureIds.length} 軌）`}
+              </button>
+            </div>
           </div>
+
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="text-[#85858b]">群組推桿：</span>
             {show.groups.map((g) => {
-              const on = newPageGroupIds.includes(g.id);
+              const on = pageGroupIds.includes(g.id);
               return (
                 <button
                   key={g.id}
                   type="button"
                   onClick={() =>
-                    setNewPageGroupIds((prev) =>
+                    setPageGroupIds((prev) =>
                       on ? prev.filter((id) => id !== g.id) : [...prev, g.id],
                     )
                   }
-                  className={`h-8 px-2.5 rounded border cursor-pointer ${
+                  className={`min-h-[38px] px-2.5 rounded border inline-flex items-center gap-1.5 cursor-pointer ${
                     on
                       ? 'bg-[rgba(217,146,46,0.18)] border-[#d9922e] text-[#ededed]'
                       : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6]'
                   }`}
                 >
-                  {g.name}
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: g.colorHex ?? '#85858b' }}
+                  />
+                  <span>{g.name}</span>
                 </button>
               );
             })}
           </div>
+
           <div className="flex flex-wrap gap-1.5 items-center">
             <span className="text-[#85858b]">個別燈具亮度：</span>
             {show.patch.map((p) => {
-              const on = newPageFixtureIds.includes(p.id);
+              const on = pageFixtureIds.includes(p.id);
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() =>
-                    setNewPageFixtureIds((prev) =>
+                    setPageFixtureIds((prev) =>
                       on ? prev.filter((id) => id !== p.id) : [...prev, p.id],
                     )
                   }
-                  className={`h-8 px-2 rounded border cursor-pointer ${
+                  className={`min-h-[38px] px-2.5 rounded border cursor-pointer ${
                     on
                       ? 'bg-[#232325] border-[#38bdf8] text-[#ededed]'
                       : 'bg-[#141415] border-[rgba(237,237,237,0.08)] text-[#a1a1a6]'
@@ -384,6 +485,74 @@ export function RemoteView({ snapshot, unit, onCommand, onExitPreview }: RemoteV
               );
             })}
           </div>
+
+          {pageGroupIds.length > 0 || pageFixtureIds.length > 0 ? (
+            <div className="flex flex-col gap-2 pt-2 border-t border-[rgba(237,237,237,0.08)]">
+              <span className="text-[#85858b]">已選推桿顯示順序（點擊左右調整）：</span>
+              <div className="flex flex-wrap gap-1.5">
+                {pageGroupIds.map((gid, idx) => {
+                  const g = show.groups.find((x) => x.id === gid);
+                  if (!g) return null;
+                  return (
+                    <div
+                      key={`ord-g-${gid}`}
+                      className="inline-flex items-center gap-1 rounded bg-[#141415] border border-[rgba(217,146,46,0.45)] px-1.5 py-1"
+                    >
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => setPageGroupIds((prev) => moveItem(prev, idx, -1))}
+                        className="h-7 w-7 inline-flex items-center justify-center rounded text-[#a1a1a6] disabled:opacity-30 cursor-pointer"
+                        aria-label={`將 ${g.name} 往左移`}
+                      >
+                        <ChevronLeft size={14} strokeWidth={1.5} />
+                      </button>
+                      <span className="text-[#ededed] px-0.5">{g.name}</span>
+                      <button
+                        type="button"
+                        disabled={idx === pageGroupIds.length - 1}
+                        onClick={() => setPageGroupIds((prev) => moveItem(prev, idx, 1))}
+                        className="h-7 w-7 inline-flex items-center justify-center rounded text-[#a1a1a6] disabled:opacity-30 cursor-pointer"
+                        aria-label={`將 ${g.name} 往右移`}
+                      >
+                        <ChevronRight size={14} strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  );
+                })}
+                {pageFixtureIds.map((fid, idx) => {
+                  const p = show.patch.find((x) => x.id === fid);
+                  if (!p) return null;
+                  return (
+                    <div
+                      key={`ord-f-${fid}`}
+                      className="inline-flex items-center gap-1 rounded bg-[#141415] border border-[rgba(56,189,248,0.45)] px-1.5 py-1"
+                    >
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => setPageFixtureIds((prev) => moveItem(prev, idx, -1))}
+                        className="h-7 w-7 inline-flex items-center justify-center rounded text-[#a1a1a6] disabled:opacity-30 cursor-pointer"
+                        aria-label={`將 ${p.name} 往左移`}
+                      >
+                        <ChevronLeft size={14} strokeWidth={1.5} />
+                      </button>
+                      <span className="text-[#ededed] px-0.5">{p.name}</span>
+                      <button
+                        type="button"
+                        disabled={idx === pageFixtureIds.length - 1}
+                        onClick={() => setPageFixtureIds((prev) => moveItem(prev, idx, 1))}
+                        className="h-7 w-7 inline-flex items-center justify-center rounded text-[#a1a1a6] disabled:opacity-30 cursor-pointer"
+                        aria-label={`將 ${p.name} 往右移`}
+                      >
+                        <ChevronRight size={14} strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </form>
       ) : null}
 

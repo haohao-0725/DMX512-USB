@@ -7,7 +7,7 @@ use serde::Serialize;
 use server::{build_router, discover_lan_urls, mime_from_path, AssetResolver, ServerState};
 use std::fs;
 use std::sync::{Arc, Mutex};
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 
@@ -190,6 +190,9 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            if let Ok(cfg_dir) = handle.path().app_config_dir() {
+                host_for_setup.attach_remote_pages_path(cfg_dir.join("remote-pages.json"));
+            }
             let resolver: AssetResolver = Arc::new(move |path: &str| {
                 let asset = handle.asset_resolver().get(path.to_string())?;
                 Some((asset.bytes, mime_from_path(path)))

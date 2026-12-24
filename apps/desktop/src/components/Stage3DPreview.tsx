@@ -33,6 +33,9 @@ interface RigNode {
   aimObject: THREE.Object3D;
   panPivot?: THREE.Group;
   tiltPivot?: THREE.Group;
+  staticOnFloor: boolean;
+  lastVisualKey: string;
+  lastAngleKey: string;
 }
 
 function slotAt(channels: number[], address: number, offset: number): number {
@@ -134,8 +137,8 @@ export function Stage3DPreview({
     camera.position.set(0, 4.0, 10.6);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -164,11 +167,68 @@ export function Stage3DPreview({
 
     const rigNodesRef: { current: RigNode[] } = { current: [] };
 
-    (container as HTMLDivElement & { __rebuild?: () => void }).__rebuild = () => {
-      while (dynamicGroup.children.length > 0) {
-        const obj = dynamicGroup.children.pop()!;
-        dynamicGroup.remove(obj);
+    const disposeGroup = (group: THREE.Group) => {
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+          disposedGeos.add(mesh.geometry);
+          mesh.geometry.dispose();
+        }
+        if (mesh.material) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (!disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        }
+      });
+      group.clear();
+    };
+
+    const tmpOrigin = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpDir = new THREE.Vector3();
+
+    /** Projects exact world-space ray of a fixture lens onto the stage floor (y = 0). */
+    const alignFloorSpot = (node: RigNode, showSpot: boolean, scaleCone: boolean) => {
+      node.aimObject.updateWorldMatrix(true, false);
+      node.aimObject.getWorldPosition(tmpOrigin);
+      node.aimObject.getWorldQuaternion(tmpQuat);
+      tmpDir.copy(LOCAL_BEAM_DIR).applyQuaternion(tmpQuat).normalize();
+
+      if (tmpDir.y < -0.05 && tmpOrigin.y > 0.05) {
+        const t = -tmpOrigin.y / tmpDir.y;
+        const hitX = tmpOrigin.x + tmpDir.x * t;
+        const hitZ = tmpOrigin.z + tmpDir.z * t;
+        const st = stageRef.current;
+        const onFloor =
+          t > 0 &&
+          t < 24 &&
+          Math.abs(hitX) <= st.stageWidth / 2 + 1.2 &&
+          Math.abs(hitZ) <= st.stageDepth / 2 + 1.2;
+
+        if (scaleCone) {
+          node.coneMesh.scale.set(1, Math.max(0.2, Math.min(2.2, t / BEAM_BASE_CONE_LEN)), 1);
+        }
+        node.spotMesh.visible = onFloor && showSpot;
+        if (onFloor) {
+          node.spotMesh.position.set(hitX, 0.025, hitZ);
+        }
+        return onFloor;
       }
+      if (scaleCone) {
+        node.coneMesh.scale.set(1, 1, 1);
+      }
+      node.spotMesh.visible = false;
+      return false;
+    };
+
+    (container as HTMLDivElement & { __rebuild?: () => void }).__rebuild = () => {
+      disposeGroup(dynamicGroup);
       rigNodesRef.current = [];
 
       const st = stageRef.current;
@@ -350,7 +410,7 @@ export function Stage3DPreview({
             opacity: 0,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
           });
           const coneMesh = new THREE.Mesh(beamConeGeo, coneMat);
           tiltPivot.add(coneMesh);
@@ -373,7 +433,7 @@ export function Stage3DPreview({
             depthWrite: false,
           });
           const spotMesh = new THREE.Mesh(
-            new THREE.CircleGeometry(0.48, 20).rotateX(-Math.PI / 2),
+            new THREE.CircleGeometry(0.48, 16).rotateX(-Math.PI / 2),
             spotMat,
           );
           spotMesh.visible = false;
@@ -390,6 +450,9 @@ export function Stage3DPreview({
             aimObject: tiltPivot,
             panPivot,
             tiltPivot,
+            staticOnFloor: false,
+            lastVisualKey: '',
+            lastAngleKey: '',
           });
         } else {
           root.add(new THREE.Mesh(boxGeo, bodyMat));
@@ -400,7 +463,7 @@ export function Stage3DPreview({
             opacity: 0,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
-            side: THREE.DoubleSide,
+            side: THREE.FrontSide,
           });
           const coneMesh = new THREE.Mesh(coneGeo, coneMat);
           root.add(coneMesh);
@@ -436,7 +499,7 @@ export function Stage3DPreview({
           spotMesh.visible = false;
           dynamicGroup.add(spotMesh);
 
-          rigNodesRef.current.push({
+          const staticNode: RigNode = {
             patch: p,
             category: cat,
             coneMesh,
@@ -445,7 +508,14 @@ export function Stage3DPreview({
             spotMat,
             lensMats,
             aimObject: root,
-          });
+            staticOnFloor: false,
+            lastVisualKey: '',
+            lastAngleKey: '',
+          };
+          // Precompute static floor projection once per layout rebuild instead of every frame.
+          root.updateMatrixWorld(true);
+          staticNode.staticOnFloor = alignFloorSpot(staticNode, false, false);
+          rigNodesRef.current.push(staticNode);
         }
       });
     };
@@ -465,49 +535,12 @@ export function Stage3DPreview({
     });
     resizeObserver.observe(container);
 
-    const tmpOrigin = new THREE.Vector3();
-    const tmpQuat = new THREE.Quaternion();
-    const tmpDir = new THREE.Vector3();
-
-    /** Projects exact world-space ray of a fixture lens onto the stage floor (y = 0). */
-    const alignFloorSpot = (node: RigNode, level: number, scaleCone: boolean) => {
-      node.aimObject.updateWorldMatrix(true, false);
-      node.aimObject.getWorldPosition(tmpOrigin);
-      node.aimObject.getWorldQuaternion(tmpQuat);
-      tmpDir.copy(LOCAL_BEAM_DIR).applyQuaternion(tmpQuat).normalize();
-
-      if (tmpDir.y < -0.05 && tmpOrigin.y > 0.05) {
-        const t = -tmpOrigin.y / tmpDir.y;
-        const hitX = tmpOrigin.x + tmpDir.x * t;
-        const hitZ = tmpOrigin.z + tmpDir.z * t;
-        const st = stageRef.current;
-        const onFloor =
-          t > 0 &&
-          t < 24 &&
-          Math.abs(hitX) <= st.stageWidth / 2 + 1.2 &&
-          Math.abs(hitZ) <= st.stageDepth / 2 + 1.2;
-
-        if (scaleCone) {
-          node.coneMesh.scale.set(1, Math.max(0.2, Math.min(2.2, t / BEAM_BASE_CONE_LEN)), 1);
-        }
-        node.spotMesh.visible = onFloor && level > 0.01;
-        if (node.spotMesh.visible) {
-          node.spotMesh.position.set(hitX, 0.025, hitZ);
-        }
-      } else {
-        if (scaleCone) {
-          node.coneMesh.scale.set(1, 1, 1);
-        }
-        node.spotMesh.visible = false;
-      }
-    };
-
     let rafId = 0;
     const render = (now: number) => {
       const ch = channelsRef.current;
       for (const node of rigNodesRef.current) {
         if (node.category === 'wash' || node.category === 'other') {
-          const dim = slotAt(ch, node.patch.address, 1) / 255;
+          const dimRaw = slotAt(ch, node.patch.address, 1);
           const strobe = slotAt(ch, node.patch.address, 2);
           const gate =
             strobe >= 8
@@ -516,21 +549,25 @@ export function Stage3DPreview({
                   return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
                 })()
               : 1;
-          const level = dim * gate;
-          node.coneMat.opacity = level * 0.26;
-          node.spotMat.opacity = level * 0.36;
-          alignFloorSpot(node, level, false);
+          const visualKey = `${dimRaw}:${gate}`;
+          if (visualKey === node.lastVisualKey) continue;
+          node.lastVisualKey = visualKey;
+          const level = (dimRaw / 255) * gate;
+          node.coneMesh.visible = level > 0.01;
+          node.coneMat.opacity = level * 0.34;
+          node.spotMat.opacity = level * 0.38;
+          node.spotMesh.visible = node.staticOnFloor && level > 0.01;
           node.lensMats[0]?.color.setRGB(
             0.25 + level * 0.72,
             0.25 + level * 0.62,
             0.25 + level * 0.4,
           );
         } else if (node.category === 'par') {
-          const dim = slotAt(ch, node.patch.address, 1) / 255;
-          const r = slotAt(ch, node.patch.address, 2) / 255;
-          const g = slotAt(ch, node.patch.address, 3) / 255;
-          const b = slotAt(ch, node.patch.address, 4) / 255;
-          const w = slotAt(ch, node.patch.address, 5) / 255;
+          const dimRaw = slotAt(ch, node.patch.address, 1);
+          const rRaw = slotAt(ch, node.patch.address, 2);
+          const gRaw = slotAt(ch, node.patch.address, 3);
+          const bRaw = slotAt(ch, node.patch.address, 4);
+          const wRaw = slotAt(ch, node.patch.address, 5);
           const strobe = slotAt(ch, node.patch.address, 6);
           const gate =
             strobe >= 8
@@ -539,16 +576,25 @@ export function Stage3DPreview({
                   return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
                 })()
               : 1;
-          const level = dim * gate;
+          const visualKey = `${dimRaw}:${rRaw}:${gRaw}:${bRaw}:${wRaw}:${gate}`;
+          if (visualKey === node.lastVisualKey) continue;
+          node.lastVisualKey = visualKey;
+          const r = rRaw / 255;
+          const g = gRaw / 255;
+          const b = bRaw / 255;
+          const w = wRaw / 255;
+          const level = (dimRaw / 255) * gate;
           const mr = Math.min(1, r + w * 0.92);
           const mg = Math.min(1, g + w * 0.92);
           const mb = Math.min(1, b + w * 0.88);
           const lum = Math.max(mr, mg, mb);
+          const eff = level * lum;
+          node.coneMesh.visible = eff > 0.01;
           node.coneMat.color.setRGB(mr, mg, mb);
-          node.coneMat.opacity = level * lum * 0.28;
+          node.coneMat.opacity = eff * 0.36;
           node.spotMat.color.setRGB(mr, mg, mb);
-          node.spotMat.opacity = level * lum * 0.42;
-          alignFloorSpot(node, level * lum, false);
+          node.spotMat.opacity = eff * 0.44;
+          node.spotMesh.visible = node.staticOnFloor && eff > 0.01;
 
           if (node.lensMats.length === 4) {
             node.lensMats[0].color.setRGB(0.16 + r * level * 0.84, 0.1, 0.1);
@@ -561,9 +607,9 @@ export function Stage3DPreview({
             );
           }
         } else if (node.category === 'moving-head' && node.panPivot && node.tiltPivot) {
-          const panNorm = slotAt(ch, node.patch.address, 1) / 255 - 0.5;
-          const tiltNorm = slotAt(ch, node.patch.address, 3) / 255 - 0.5;
-          const dim = slotAt(ch, node.patch.address, 6) / 255;
+          const panRaw = slotAt(ch, node.patch.address, 1);
+          const tiltRaw = slotAt(ch, node.patch.address, 3);
+          const dimRaw = slotAt(ch, node.patch.address, 6);
           const strobe = slotAt(ch, node.patch.address, 7);
           const colorRaw = slotAt(ch, node.patch.address, 8);
           const wheelHex = COLOR_WHEEL_HEX.find((c) => colorRaw <= c.max)?.hex ?? 0xf5f5f0;
@@ -582,17 +628,27 @@ export function Stage3DPreview({
                   return now % periodMs < periodMs * 0.45 ? 1 : 0.03;
                 })()
               : 1;
-          const level = dim * gate;
+          const level = (dimRaw / 255) * gate;
+          const angleKey = `${panRaw}:${tiltRaw}`;
+          const visualKey = `${angleKey}:${dimRaw}:${gate}:${wheelHex}`;
+          if (visualKey === node.lastVisualKey) continue;
+          node.lastVisualKey = visualKey;
 
-          node.panPivot.rotation.y = panNorm * Math.PI * 1.4;
-          node.tiltPivot.rotation.x = tiltNorm * Math.PI * 0.75;
+          node.coneMesh.visible = level > 0.01;
           node.coneMat.color.setHex(wheelHex);
-          node.coneMat.opacity = level * 0.38;
+          node.coneMat.opacity = level * 0.48;
           node.spotMat.color.setHex(wheelHex);
-          node.spotMat.opacity = level * 0.55;
+          node.spotMat.opacity = level * 0.56;
           node.lensMats[0]?.color.setHex(level > 0.02 ? wheelHex : 0x35373e);
 
-          alignFloorSpot(node, level, true);
+          if (angleKey !== node.lastAngleKey) {
+            node.lastAngleKey = angleKey;
+            node.panPivot.rotation.y = (panRaw / 255 - 0.5) * Math.PI * 1.4;
+            node.tiltPivot.rotation.x = (tiltRaw / 255 - 0.5) * Math.PI * 0.75;
+            node.staticOnFloor = alignFloorSpot(node, level > 0.01, true);
+          } else {
+            node.spotMesh.visible = node.staticOnFloor && level > 0.01;
+          }
         }
       }
 
@@ -605,6 +661,7 @@ export function Stage3DPreview({
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      disposeGroup(dynamicGroup);
       controls.dispose();
       renderer.dispose();
     };

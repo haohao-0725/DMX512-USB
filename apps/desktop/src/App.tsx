@@ -33,7 +33,7 @@ export interface SharedAudioState {
   onLoadAudioFile: (file: File) => void;
   onPickAudioNative: () => void;
   onClearAudio: () => void;
-  onSeekAudio: (positionMs: number) => void;
+  onSeekAudio: (positionMs: number, commitAudio?: boolean) => void;
 }
 
 function audioMimeFromName(name: string): string {
@@ -75,6 +75,7 @@ export default function App() {
   const connRef = useRef<ConsoleConnection | null>(null);
   const snapshotRef = useRef<ConsoleSnapshot | null>(null);
   snapshotRef.current = snapshot;
+  const lastSeekRef = useRef<{ ms: number; at: number } | null>(null);
 
   // Persistent audio player state lifted to App so switching tabs NEVER kills or loses loaded music.
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -156,10 +157,13 @@ export default function App() {
         if (tag === 'BUTTON') return;
         e.preventDefault();
         const deltaMs = e.code === 'ArrowRight' ? 5000 : -5000;
-        const nextMs = Math.max(
-          0,
-          Math.min(snap.engine.timelineDurationMs, snap.engine.timelinePositionMs + deltaMs),
-        );
+        const now = performance.now();
+        const baseMs =
+          lastSeekRef.current && now - lastSeekRef.current.at < 400
+            ? lastSeekRef.current.ms
+            : snap.engine.timelinePositionMs;
+        const nextMs = Math.max(0, Math.min(snap.engine.timelineDurationMs, baseMs + deltaMs));
+        lastSeekRef.current = { ms: nextMs, at: now };
         sendCommand({ type: 'timelineSeek', position_ms: nextMs });
         if (audioRef.current && audioRef.current.src) {
           audioRef.current.currentTime = nextMs / 1000;
@@ -285,15 +289,17 @@ export default function App() {
     }
   }, [audioOutputEnabled, selectedSinkId, audioUrl]);
 
-  // Keep `<audio>` strictly synced with engine play/pause/stop/position.
+  // Keep `<audio>` synced with engine play/pause/stop/position while ignoring stale in-flight snapshots after a manual seek.
   const timelinePlaying = snapshot?.engine.timelinePlaying ?? false;
   const timelinePosMs = snapshot?.engine.timelinePositionMs ?? 0;
 
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !audioUrl) return;
+    const recentManualSeek =
+      lastSeekRef.current && performance.now() - lastSeekRef.current.at < 400;
     if (timelinePlaying) {
-      if (Math.abs(el.currentTime * 1000 - timelinePosMs) > 400) {
+      if (!recentManualSeek && Math.abs(el.currentTime * 1000 - timelinePosMs) > 450) {
         el.currentTime = timelinePosMs / 1000;
       }
       if (el.paused) {
@@ -301,7 +307,7 @@ export default function App() {
       }
     } else {
       if (!el.paused) el.pause();
-      if (timelinePosMs === 0 && el.currentTime > 0.05) {
+      if (!recentManualSeek && timelinePosMs === 0 && el.currentTime > 0.05) {
         el.currentTime = 0;
       }
     }
@@ -427,9 +433,10 @@ export default function App() {
     })();
   }, [isRemote, showAudioPath]);
 
-  const handleSeekAudio = (posMs: number) => {
+  const handleSeekAudio = (posMs: number, commitAudio = true) => {
+    lastSeekRef.current = { ms: posMs, at: performance.now() };
     sendCommand({ type: 'timelineSeek', position_ms: posMs });
-    if (audioRef.current && audioUrl) {
+    if (commitAudio && audioRef.current && audioUrl) {
       audioRef.current.currentTime = posMs / 1000;
     }
   };

@@ -189,7 +189,7 @@ async fn handle_socket(socket: WebSocket, state: ServerState, is_remote: bool) {
 
     // Immediately push full engine snapshot so reconnects resync atomically.
     let initial = ServerMessage::State {
-        snapshot: state.host.snapshot(None),
+        snapshot: Box::new(state.host.snapshot(None)),
     };
     if let Ok(json) = serde_json::to_string(&initial) {
         if sender.send(Message::Text(json.into())).await.is_err() {
@@ -212,9 +212,8 @@ async fn handle_socket(socket: WebSocket, state: ServerState, is_remote: bool) {
         if let Message::Text(text) = msg {
             match serde_json::from_str::<EngineCommand>(text.as_str()) {
                 Ok(cmd) => {
-                    if let Err(err) = state.host.execute(cmd) {
+                    if let Err(err) = state.host.execute_no_snapshot(cmd) {
                         debug!(error = %err, "command rejected");
-                        // Broadcast errors only as command snapshot error or send directly via REST.
                         let _ = state.host.snapshot(Some(err));
                     }
                 }
@@ -302,6 +301,50 @@ mod tests {
         assert!(err.contains("overlaps"));
 
         host.shutdown();
+    }
+
+    #[test]
+    fn remote_pages_persist_to_disk_and_broadcast() {
+        let tmp = std::env::temp_dir().join(format!(
+            "dmx-remote-pages-test-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+
+        let host = EngineHost::start_simulator_only(17412, vec![]);
+        host.attach_remote_pages_path(tmp.clone());
+        let page = crate::commands::RemotePage {
+            id: "pg-1".to_string(),
+            name: "主唱區".to_string(),
+            group_ids: vec!["all-wash".to_string()],
+            fixture_ids: vec!["par-1".to_string()],
+        };
+        host.execute(EngineCommand::UpsertRemotePage { page: page.clone() })
+            .unwrap();
+        assert_eq!(host.snapshot(None).remote_pages, vec![page.clone()]);
+
+        // Update existing page in place
+        let updated = crate::commands::RemotePage {
+            name: "主唱與彩燈".to_string(),
+            ..page
+        };
+        host.execute(EngineCommand::UpsertRemotePage {
+            page: updated.clone(),
+        })
+        .unwrap();
+        host.shutdown();
+
+        // Reload in a fresh host and confirm persistence
+        let host2 = EngineHost::start_simulator_only(17412, vec![]);
+        host2.attach_remote_pages_path(tmp.clone());
+        assert_eq!(host2.snapshot(None).remote_pages, vec![updated]);
+        host2.execute(EngineCommand::DeleteRemotePage {
+            page_id: "pg-1".to_string(),
+        })
+        .unwrap();
+        assert!(host2.snapshot(None).remote_pages.is_empty());
+        host2.shutdown();
+        let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]

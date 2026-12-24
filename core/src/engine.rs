@@ -1035,16 +1035,19 @@ impl EngineState {
             .map(|(_, c)| c.clone());
 
         if let Some(cue) = latest {
-            let layers = cue.resolved_fx_layers();
-            let _ = self.activate_cue_content(
-                cue.id,
-                cue.scene_id,
-                0,
-                cue.chase_id,
-                layers,
-                now_ms,
-            );
-        } else {
+            // Avoid resetting FX phase or thrashing playback when scrubbing inside the same active cue.
+            if self.active_cue_id.as_deref() != Some(&cue.id) {
+                let layers = cue.resolved_fx_layers();
+                let _ = self.activate_cue_content(
+                    cue.id,
+                    cue.scene_id,
+                    0,
+                    cue.chase_id,
+                    layers,
+                    now_ms,
+                );
+            }
+        } else if self.active_cue_id.is_some() {
             self.release_playback();
         }
     }

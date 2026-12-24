@@ -80,7 +80,10 @@ export function TimelineView({
   const { engine } = snapshot;
   const { show, stage, timelineScope } = engine;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const waveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const waveWrapRef = useRef<HTMLDivElement>(null);
+  const waveBaseCanvasRef = useRef<HTMLCanvasElement>(null);
+  const waveOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 1200, h: 124 });
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const peaks = show.waveformPeaks ?? [];
@@ -103,154 +106,173 @@ export function TimelineView({
   // Waveform zoom & drag state
   const [waveZoom, setWaveZoom] = useState(1);
   const [dragCueState, setDragCueState] = useState<{ cueId: string; previewMs: number } | null>(null);
+  const [dragPlayheadMs, setDragPlayheadMs] = useState<number | null>(null);
+  const lastSeekPushRef = useRef(0);
   const dragModeRef = useRef<{ kind: 'playhead' } | { kind: 'cue'; cue: Cue } | null>(null);
   const cueHitboxesRef = useRef<{ cue: Cue; x1: number; y1: number; x2: number; y2: number }[]>([]);
   const timelineTap = useTapTempo();
 
-  // Keep new Cue timestamp tracking the live playhead unless user typed a custom time.
+  const effectivePlayheadMs = dragPlayheadMs ?? engine.timelinePositionMs;
+  const displayedCueTimeSec =
+    editingCueId || cueTimeDirty
+      ? Number(cueTimeSec) || 0
+      : Number((engine.timelinePositionMs / 1000).toFixed(1));
+
+  // Track canvas container size once (never torn down during playback ticks).
   useEffect(() => {
-    if (!editingCueId && !cueTimeDirty) {
-      setCueTimeSec((engine.timelinePositionMs / 1000).toFixed(1));
-    }
-  }, [engine.timelinePositionMs, editingCueId, cueTimeDirty]);
-
-  // HiDPI crisp waveform & staggered cue badges with zoom + live drag preview.
-  useEffect(() => {
-    const canvas = waveCanvasRef.current;
-    if (!canvas) return;
-
-    const draw = () => {
-      const rect = canvas.getBoundingClientRect();
-      const cssW = Math.max(300, Math.round(rect.width || 1200));
-      const cssH = Math.max(108, Math.round(rect.height || 124));
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
-      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-        canvas.width = Math.round(cssW * dpr);
-        canvas.height = Math.round(cssH * dpr);
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, cssW, cssH);
-
-      ctx.fillStyle = '#0f0f10';
-      ctx.fillRect(0, 0, cssW, cssH);
-
-      // Subtle time grid ticks proportional to zoom level
-      const dur = Math.max(1, engine.timelineDurationMs);
-      const tickSec = waveZoom >= 8 ? 2 : waveZoom >= 4 ? 5 : waveZoom >= 2 ? 10 : 30;
-      ctx.strokeStyle = 'rgba(237,237,237,0.05)';
-      ctx.fillStyle = '#6f6f76';
-      ctx.font = '10px Consolas, ui-monospace, monospace';
-      for (let tMs = 0; tMs <= dur; tMs += tickSec * 1000) {
-        const tx = Math.round((tMs / dur) * cssW) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(tx, 34);
-        ctx.lineTo(tx, cssH);
-        ctx.stroke();
-        const m = Math.floor(tMs / 60000);
-        const s = Math.floor((tMs % 60000) / 1000);
-        ctx.fillText(`${m}:${String(s).padStart(2, '0')}`, tx + 3, cssH - 4);
-      }
-
-      ctx.strokeStyle = 'rgba(237,237,237,0.08)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, cssH / 2 + 12);
-      ctx.lineTo(cssW, cssH / 2 + 12);
-      ctx.stroke();
-
-      const waveTop = 36;
-      const waveH = cssH - waveTop - 16;
-      if (peaks.length > 0) {
-        const barStep = cssW / peaks.length;
-        const barW = Math.max(0.9, barStep > 2 ? barStep - 0.8 : barStep);
-        ctx.fillStyle = 'rgba(161,161,166,0.55)';
-        for (let i = 0; i < peaks.length; i++) {
-          const amp = Math.max(1.5, peaks[i] * waveH);
-          const x = i * barStep;
-          const y = waveTop + (waveH - amp) / 2;
-          ctx.fillRect(x, y, barW, amp);
-        }
-      }
-
-      const hitboxes: { cue: Cue; x1: number; y1: number; x2: number; y2: number }[] = [];
-      let lastXRow0 = -999;
-      let lastXRow1 = -999;
-      for (const cue of show.cues) {
-        if (cue.timecodeMs === undefined) continue;
-        const effectiveMs =
-          dragCueState && dragCueState.cueId === cue.id
-            ? dragCueState.previewMs
-            : cue.timecodeMs;
-        const x = (effectiveMs / dur) * cssW;
-        const active = engine.activeCueId === cue.id;
-        const dragging = dragCueState?.cueId === cue.id;
-        ctx.strokeStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : 'rgba(232,230,224,0.42)';
-        ctx.lineWidth = active || dragging ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(x) + 0.5, 18);
-        ctx.lineTo(Math.round(x) + 0.5, cssH);
-        ctx.stroke();
-
-        const tag = String(cue.number);
-        const tagW = Math.max(20, tag.length * 7 + 8);
-        let rowY = 3;
-        if (x - lastXRow0 >= tagW + 3) {
-          rowY = 3;
-          lastXRow0 = x;
-        } else if (x - lastXRow1 >= tagW + 3) {
-          rowY = 19;
-          lastXRow1 = x;
-        } else {
-          rowY = 3;
-          lastXRow0 = x;
-        }
-        const boxX = Math.min(cssW - tagW, Math.max(0, Math.round(x - tagW / 2)));
-        ctx.fillStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : '#2c2c30';
-        ctx.beginPath();
-        ctx.roundRect(boxX, rowY, tagW, 14, 3);
-        ctx.fill();
-        ctx.fillStyle = active || dragging ? '#0f0f10' : '#ededed';
-        ctx.font = '600 10px Consolas, ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tag, boxX + tagW / 2, rowY + 7.5);
-        hitboxes.push({ cue, x1: boxX - 3, y1: rowY - 2, x2: boxX + tagW + 3, y2: rowY + 16 });
-      }
-      cueHitboxesRef.current = hitboxes;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-
-      const px = Math.round((engine.timelinePositionMs / dur) * cssW) + 0.5;
-      ctx.strokeStyle = '#d9922e';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, cssH);
-      ctx.stroke();
-      ctx.fillStyle = '#d9922e';
-      ctx.beginPath();
-      ctx.moveTo(px - 6, 0);
-      ctx.lineTo(px + 6, 0);
-      ctx.lineTo(px, 10);
-      ctx.closePath();
-      ctx.fill();
+    const wrap = waveWrapRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const rect = wrap.getBoundingClientRect();
+      const w = Math.max(300, Math.round(rect.width || 1200));
+      const h = Math.max(108, Math.round(rect.height || 124));
+      setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
-
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(wrap);
     return () => ro.disconnect();
+  }, [waveZoom]);
+
+  // Layer 1 (Static Base): grid ticks + all 1200 RMS/Peak waveform bars. Zero redraws during playback or scrubbing!
+  useEffect(() => {
+    const canvas = waveBaseCanvasRef.current;
+    if (!canvas) return;
+    const { w: cssW, h: cssH } = canvasSize;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0f0f10';
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const dur = Math.max(1, engine.timelineDurationMs);
+    const tickSec = waveZoom >= 8 ? 2 : waveZoom >= 4 ? 5 : waveZoom >= 2 ? 10 : 30;
+    ctx.strokeStyle = 'rgba(237,237,237,0.05)';
+    ctx.fillStyle = '#6f6f76';
+    ctx.font = '10px Consolas, ui-monospace, monospace';
+    for (let tMs = 0; tMs <= dur; tMs += tickSec * 1000) {
+      const tx = Math.round((tMs / dur) * cssW) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(tx, 34);
+      ctx.lineTo(tx, cssH);
+      ctx.stroke();
+      const m = Math.floor(tMs / 60000);
+      const s = Math.floor((tMs % 60000) / 1000);
+      ctx.fillText(`${m}:${String(s).padStart(2, '0')}`, tx + 3, cssH - 4);
+    }
+
+    ctx.strokeStyle = 'rgba(237,237,237,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, cssH / 2 + 12);
+    ctx.lineTo(cssW, cssH / 2 + 12);
+    ctx.stroke();
+
+    const waveTop = 36;
+    const waveH = cssH - waveTop - 16;
+    if (peaks.length > 0) {
+      const barStep = cssW / peaks.length;
+      const barW = Math.max(0.9, barStep > 2 ? barStep - 0.8 : barStep);
+      ctx.fillStyle = 'rgba(161,161,166,0.55)';
+      for (let i = 0; i < peaks.length; i++) {
+        const amp = Math.max(1.5, peaks[i] * waveH);
+        const x = i * barStep;
+        const y = waveTop + (waveH - amp) / 2;
+        ctx.fillRect(x, y, barW, amp);
+      }
+    }
+  }, [peaks, engine.timelineDurationMs, waveZoom, canvasSize]);
+
+  // Layer 2 (Lightweight Overlay): cue markers + amber playhead line only.
+  useEffect(() => {
+    const canvas = waveOverlayCanvasRef.current;
+    if (!canvas) return;
+    const { w: cssW, h: cssH } = canvasSize;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const dur = Math.max(1, engine.timelineDurationMs);
+    const hitboxes: { cue: Cue; x1: number; y1: number; x2: number; y2: number }[] = [];
+    let lastXRow0 = -999;
+    let lastXRow1 = -999;
+    for (const cue of show.cues) {
+      if (cue.timecodeMs === undefined) continue;
+      const effectiveMs =
+        dragCueState && dragCueState.cueId === cue.id
+          ? dragCueState.previewMs
+          : cue.timecodeMs;
+      const x = (effectiveMs / dur) * cssW;
+      const active = engine.activeCueId === cue.id;
+      const dragging = dragCueState?.cueId === cue.id;
+      ctx.strokeStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : 'rgba(232,230,224,0.42)';
+      ctx.lineWidth = active || dragging ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + 0.5, 18);
+      ctx.lineTo(Math.round(x) + 0.5, cssH);
+      ctx.stroke();
+
+      const tag = String(cue.number);
+      const tagW = Math.max(20, tag.length * 7 + 8);
+      let rowY = 3;
+      if (x - lastXRow0 >= tagW + 3) {
+        rowY = 3;
+        lastXRow0 = x;
+      } else if (x - lastXRow1 >= tagW + 3) {
+        rowY = 19;
+        lastXRow1 = x;
+      } else {
+        rowY = 3;
+        lastXRow0 = x;
+      }
+      const boxX = Math.min(cssW - tagW, Math.max(0, Math.round(x - tagW / 2)));
+      ctx.fillStyle = dragging ? '#f59e0b' : active ? '#38bdf8' : '#2c2c30';
+      ctx.beginPath();
+      ctx.roundRect(boxX, rowY, tagW, 14, 3);
+      ctx.fill();
+      ctx.fillStyle = active || dragging ? '#0f0f10' : '#ededed';
+      ctx.font = '600 10px Consolas, ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, boxX + tagW / 2, rowY + 7.5);
+      hitboxes.push({ cue, x1: boxX - 3, y1: rowY - 2, x2: boxX + tagW + 3, y2: rowY + 16 });
+    }
+    cueHitboxesRef.current = hitboxes;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+
+    const px = Math.round((effectivePlayheadMs / dur) * cssW) + 0.5;
+    ctx.strokeStyle = '#d9922e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, cssH);
+    ctx.stroke();
+    ctx.fillStyle = '#d9922e';
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px, 10);
+    ctx.closePath();
+    ctx.fill();
   }, [
-    peaks,
     show.cues,
     engine.timelineDurationMs,
-    engine.timelinePositionMs,
+    effectivePlayheadMs,
     engine.activeCueId,
-    waveZoom,
     dragCueState,
+    canvasSize,
   ]);
 
   const posMsFromPointer = (e: React.PointerEvent<HTMLCanvasElement>): number => {
@@ -275,9 +297,11 @@ export function TimelineView({
     } else {
       dragModeRef.current = { kind: 'playhead' };
       const posMs = posMsFromPointer(e);
-      audio.onSeekAudio(posMs);
+      setDragPlayheadMs(posMs);
       setCueTimeDirty(false);
-      setCueTimeSec((posMs / 1000).toFixed(1));
+      // Throttle DMX/engine seek during drag; commit `<audio>` seek cleanly on pointerup to avoid decoder stutter.
+      audio.onSeekAudio(posMs, false);
+      lastSeekPushRef.current = performance.now();
     }
   };
 
@@ -288,9 +312,12 @@ export function TimelineView({
     if (mode.kind === 'cue') {
       setDragCueState({ cueId: mode.cue.id, previewMs: posMs });
     } else {
-      audio.onSeekAudio(posMs);
-      setCueTimeDirty(false);
-      setCueTimeSec((posMs / 1000).toFixed(1));
+      setDragPlayheadMs(posMs);
+      const now = performance.now();
+      if (now - lastSeekPushRef.current >= 40) {
+        lastSeekPushRef.current = now;
+        audio.onSeekAudio(posMs, false);
+      }
     }
   };
 
@@ -300,13 +327,17 @@ export function TimelineView({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    const finalMs = posMsFromPointer(e);
     if (mode?.kind === 'cue') {
-      const snappedMs = posMsFromPointer(e);
       onCommand({
         type: 'upsertCue',
-        cue: { ...mode.cue, timecodeMs: snappedMs },
+        cue: { ...mode.cue, timecodeMs: finalMs },
       });
       setDragCueState(null);
+    } else if (mode?.kind === 'playhead') {
+      setDragPlayheadMs(null);
+      setCueTimeDirty(false);
+      audio.onSeekAudio(finalMs, true);
     }
   };
 
@@ -838,7 +869,7 @@ export function TimelineView({
                 <option value="scene">靜態場景</option>
               </select>
               <NumericInput
-                value={Number(cueTimeSec) || 0}
+                value={displayedCueTimeSec}
                 min={0}
                 step={0.1}
                 decimals={1}
@@ -1079,16 +1110,25 @@ export function TimelineView({
         {audio.audioNotice ? <div className="text-xs text-[#a1a1a6]">{audio.audioNotice}</div> : null}
 
         <div className="w-full overflow-x-auto rounded-lg border border-[rgba(237,237,237,0.08)] bg-[#0f0f10]">
-          <canvas
-            ref={waveCanvasRef}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            onWheel={handleCanvasWheel}
+          <div
+            ref={waveWrapRef}
             style={{ width: `${waveZoom * 100}%`, minWidth: '100%' }}
-            className="h-[124px] block cursor-ew-resize touch-none"
-          />
+            className="relative h-[124px]"
+          >
+            <canvas
+              ref={waveBaseCanvasRef}
+              className="absolute inset-0 w-full h-full block pointer-events-none"
+            />
+            <canvas
+              ref={waveOverlayCanvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onWheel={handleCanvasWheel}
+              className="absolute inset-0 w-full h-full block cursor-ew-resize touch-none"
+            />
+          </div>
         </div>
       </section>
     </div>

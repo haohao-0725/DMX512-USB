@@ -1,4 +1,4 @@
-import type { ConsoleSnapshot, EngineCommand, ProjectFileEntry } from './types';
+import type { ConsoleSnapshot, ConsoleTick, EngineCommand, ProjectFileEntry } from './types';
 
 interface ServerInfo {
   port: number;
@@ -81,6 +81,12 @@ export function createConsoleConnection(
   let apiBase = '';
   let wsUrl = '';
   let retryDelayMs = 400;
+  let latestSnapshot: ConsoleSnapshot | null = null;
+
+  const emitSnapshot = (snap: ConsoleSnapshot) => {
+    latestSnapshot = snap;
+    callbacks.onSnapshot(snap);
+  };
 
   const connect = async () => {
     if (disposed) return;
@@ -112,7 +118,21 @@ export function createConsoleConnection(
         try {
           const msg = JSON.parse(String(event.data));
           if (msg.type === 'state' && msg.snapshot) {
-            callbacks.onSnapshot(msg.snapshot as ConsoleSnapshot);
+            emitSnapshot(msg.snapshot as ConsoleSnapshot);
+          } else if (msg.type === 'tick' && msg.tick && latestSnapshot) {
+            // Preserve exact object references for `show`, `stage`, `availableDevices`, `lanUrls`, and `remotePages`.
+            const t = msg.tick as ConsoleTick;
+            emitSnapshot({
+              ...latestSnapshot,
+              activeDevice: t.activeDevice,
+              deviceStatus: t.deviceStatus,
+              remoteClientCount: t.remoteClientCount,
+              lastCommandError: t.lastCommandError,
+              engine: {
+                ...latestSnapshot.engine,
+                ...t.engine,
+              },
+            });
           }
         } catch {
           // Ignore malformed transient frames.
@@ -170,7 +190,7 @@ export function createConsoleConnection(
       if (!res.ok) {
         return { ok: false, error: body.error ?? '指令失敗' };
       }
-      callbacks.onSnapshot(body as ConsoleSnapshot);
+      emitSnapshot(body as ConsoleSnapshot);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : '網路連線失敗' };
@@ -232,7 +252,7 @@ export function createConsoleConnection(
         return { ok: false, error: body.error ?? '檔案格式驗證失敗' };
       }
       const snap = body as ConsoleSnapshot;
-      callbacks.onSnapshot(snap);
+      emitSnapshot(snap);
       return { ok: true, snapshot: snap };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -245,7 +265,7 @@ export function createConsoleConnection(
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const snap = await invoke<ConsoleSnapshot>('load_project_file', { path });
-      callbacks.onSnapshot(snap);
+      emitSnapshot(snap);
       return { ok: true, snapshot: snap };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

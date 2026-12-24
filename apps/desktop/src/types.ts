@@ -321,6 +321,13 @@ export interface EngineSnapshot {
   show: ShowFile;
 }
 
+export interface RemotePage {
+  id: string;
+  name: string;
+  groupIds: string[];
+  fixtureIds: string[];
+}
+
 export interface ConsoleSnapshot {
   engine: EngineSnapshot;
   activeDevice?: DeviceInfo;
@@ -329,6 +336,42 @@ export interface ConsoleSnapshot {
   targetFps: number;
   serverPort: number;
   lanUrls: string[];
+  remoteClientCount: number;
+  remotePages: RemotePage[];
+  lastCommandError?: string;
+}
+
+export interface EngineTick {
+  blackout: boolean;
+  grandMaster: number;
+  autoFadeEnabled: boolean;
+  autoFadeMs: number;
+  activeSceneId?: string;
+  activeChaseId?: string;
+  chaseStepIndex: number;
+  chaseIntervalMs?: number;
+  activeCueId?: string;
+  activeFx?: FxConfig;
+  activeFxLayers?: FxConfig[];
+  timelinePlaying: boolean;
+  timelinePositionMs: number;
+  timelineDurationMs: number;
+  timecodeFps: TimecodeFps;
+  timecodeFormatted: string;
+  timeSource: TimeSource;
+  timelineScope: TimelineScope;
+  dirtyPatch: boolean;
+  dirtyStage: boolean;
+  dirtyTimeline: boolean;
+  groupLevels: Record<string, number>;
+  outputChannels: number[];
+  manualTargets: Record<string, number>;
+}
+
+export interface ConsoleTick {
+  engine: EngineTick;
+  activeDevice?: DeviceInfo;
+  deviceStatus: OutputStatus;
   remoteClientCount: number;
   lastCommandError?: string;
 }
@@ -395,6 +438,8 @@ export type EngineCommand =
   | { type: 'resetDefaultShow' }
   | { type: 'resetBlankShow' }
   | { type: 'resetBlankTimeline' }
+  | { type: 'upsertRemotePage'; page: RemotePage }
+  | { type: 'deleteRemotePage'; page_id: string }
   | { type: 'refreshLanUrls' }
   | { type: 'rescanDevices' }
   | { type: 'switchDevice'; device_id: string };

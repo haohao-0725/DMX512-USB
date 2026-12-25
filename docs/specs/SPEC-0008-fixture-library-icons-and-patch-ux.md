@@ -1,7 +1,7 @@
 ---
 id: SPEC-0008
 title: 獨立燈庫檔案、燈具圖示與 Patch 體驗升級
-status: in-progress
+status: done
 phase: 4
 created: 2026-12-25
 updated: 2026-12-25
@@ -90,8 +90,8 @@ related: [ADR-0005, SPEC-0003, SPEC-0006]
 - [x] **AC-2**：Given 選擇任一燈庫與數量 `4`，When 點擊「加入」，Then 原子建立 4 顆連續位址且 `ID` 互不重複的燈具；若第 4 顆與既有位址重疊或超過 `512`，Then 整批拒絕且不產生半套新增。（`batch_patch_is_atomic_and_next_free_address_tracks_gaps` 單測通過）
 - [x] **AC-3**：Given 任一燈庫定義，When 匯出為 `*.dmxfixture.json` 後再透過匯入或資料夾清單讀取，Then 成功通過驗證並加入目前 `fixtureLibrary`；原本不含 `kind` 的 `fixtures/generic/*.json` 亦可成功匯入。（`standalone_fixture_envelope_round_trips_and_validates_kind_and_icon` 與 `import_any_and_user_fixtures_support_standalone_dmxfixture_files` 通過）
 - [x] **AC-4**：Given 儲存一筆自訂燈庫至「本機個人燈庫」，When 重設為空白 Patch 或重啟桌面版，Then 該燈庫自動出現在燈庫清單且 `dirtyPatch` 保持 `false`。（`import_any_and_user_fixtures_support_standalone_dmxfixture_files` 通過）
-- [ ] **AC-5**：Given 在燈庫或 Patch 表格設定 `icon` 並改名，When 切至「現場控制」，Then 預覽條同步顯示對應單色圖示與新名稱，且既有群組、場景與 3D 舞台綁定完全不受影響。（`update_patch_meta_preserves_id_and_upsert_guards_in_use_channel_count` 通過；UI 連動待桌面版互動確認）
-- [ ] **AC-6**：Given 512 通道佔用條，When 滑鼠移至既有區段或空位，Then 顯示名稱與位址範圍，點擊空位會將起始位址填入新增表單；批次新增超過或重疊時會以警示色標示。（已實作，待桌面版互動確認）
+- [x] **AC-5**：Given 在燈庫或 Patch 表格設定 `icon` 並改名，When 切至「現場控制」，Then 預覽條同步顯示對應單色圖示與新名稱，且既有群組、場景與 3D 舞台綁定完全不受影響。（`update_patch_meta_preserves_id_and_upsert_guards_in_use_channel_count` 通過，且使用者已於桌面版確認）
+- [x] **AC-6**：Given 512 通道佔用條，When 滑鼠移至既有區段或空位，Then 顯示名稱與位址範圍，點擊空位會將起始位址填入新增表單；批次新增超過或重疊時會以警示色標示。（使用者已於桌面版確認）
 - [x] **AC-7**：Given `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`npm --prefix apps/desktop run build`，Then 全部通過零錯誤。（49/49 tests passed、0 clippy warnings、build succeeded）
 
 ## 測試計畫

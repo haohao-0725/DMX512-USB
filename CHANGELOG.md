@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### Added
 
 - 獨立燈庫檔案格式 **`*.dmxfixture.json`**（`kind: "dmx-fixture"`、`schemaVersion: 1`），支援原生匯入／匯出對話框與 `FolderPanel` 資料夾清單辨識，並向下相容無 `kind` 的舊式 `fixtures/generic/*.json`

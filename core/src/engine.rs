@@ -1142,6 +1142,10 @@ impl EngineState {
         Ok(())
     }
 
+    pub fn merge_user_fixture_defs(&mut self, defs: &[FixtureDefinition]) {
+        self.show.merge_missing_fixture_defs(defs);
+    }
+
     pub fn add_patch(&mut self, item: PatchedFixture) -> Result<(), CoreError> {
         let id = item.id.clone();
         self.show.add_patch(item)?;
@@ -1150,6 +1154,30 @@ impl EngineState {
         self.dirty_patch = true;
         self.rebuild_merger_rules();
         self.recompute_frame();
+        Ok(())
+    }
+
+    pub fn add_patch_batch(&mut self, items: Vec<PatchedFixture>) -> Result<(), CoreError> {
+        let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        self.show.add_patch_batch(items)?;
+        for id in ids {
+            self.stage.ensure_placement(&id);
+        }
+        self.show.stage = Some(self.stage.clone());
+        self.dirty_patch = true;
+        self.rebuild_merger_rules();
+        self.recompute_frame();
+        Ok(())
+    }
+
+    pub fn update_patch_meta(
+        &mut self,
+        id: &str,
+        name: String,
+        icon: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.show.update_patch_meta(id, name, icon)?;
+        self.dirty_patch = true;
         Ok(())
     }
 

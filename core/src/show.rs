@@ -28,6 +28,8 @@ pub struct PatchedFixture {
     /// 1-based DMX start address (`1..=512`).
     pub address: DmxAddress,
     pub channel_count: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 impl PatchedFixture {
@@ -412,6 +414,89 @@ impl ShowFile {
         Ok(())
     }
 
+    /// Atomically validates and appends a batch of patched fixtures (all-or-nothing).
+    pub fn add_patch_batch(&mut self, items: Vec<PatchedFixture>) -> Result<(), CoreError> {
+        if items.is_empty() {
+            return Err(CoreError::InvalidShow(
+                "batch patch list must not be empty".to_string(),
+            ));
+        }
+        let mut candidate = self.clone();
+        for item in items {
+            candidate.add_patch(item)?;
+        }
+        self.patch = candidate.patch;
+        Ok(())
+    }
+
+    /// Updates user-visible name and optional icon override without changing the stable `id`.
+    pub fn update_patch_meta(
+        &mut self,
+        id: &str,
+        name: String,
+        icon: Option<String>,
+    ) -> Result<(), CoreError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidShow(
+                "fixture name must not be empty".to_string(),
+            ));
+        }
+        let cleaned_icon = icon.and_then(|s| {
+            let t = s.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        });
+        if let Some(ref ic) = cleaned_icon {
+            if !ic
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                return Err(CoreError::InvalidShow(format!(
+                    "invalid icon identifier '{ic}'"
+                )));
+            }
+        }
+        let item = self
+            .patch
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| CoreError::PatchedFixtureNotFound(id.to_string()))?;
+        item.name = trimmed.to_string();
+        item.icon = cleaned_icon;
+        Ok(())
+    }
+
+    /// Finds the first contiguous range of `channel_count` free slots on `universe`.
+    pub fn next_free_address(&self, universe: UniverseId, channel_count: u16) -> Option<DmxAddress> {
+        let len = channel_count as usize;
+        if len == 0 || len > UNIVERSE_LEN {
+            return None;
+        }
+        let mut occupied = [false; UNIVERSE_LEN];
+        for p in &self.patch {
+            if p.universe != universe {
+                continue;
+            }
+            let start = p.address.index();
+            let end = (start + p.channel_count as usize).min(UNIVERSE_LEN);
+            for slot in &mut occupied[start..end] {
+                *slot = true;
+            }
+        }
+        let mut run = 0usize;
+        for (idx, used) in occupied.iter().enumerate() {
+            if !used {
+                run += 1;
+                if run == len {
+                    return DmxAddress::from_index(idx + 1 - len).ok();
+                }
+            } else {
+                run = 0;
+            }
+        }
+        None
+    }
+
     pub fn remove_patch(&mut self, id: &str) -> Result<(), CoreError> {
         let pos = self
             .patch
@@ -471,12 +556,42 @@ impl ShowFile {
 
     pub fn upsert_fixture_def(&mut self, def: FixtureDefinition) -> Result<(), CoreError> {
         def.validate()?;
+        for patched in self.patch.iter().filter(|p| p.fixture_id == def.id) {
+            let mode = def.mode(&patched.mode_name).ok_or_else(|| {
+                CoreError::InvalidShow(format!(
+                    "cannot update fixture '{}': patched fixture '{}' requires mode '{}'",
+                    def.id, patched.name, patched.mode_name
+                ))
+            })?;
+            if mode.channel_count() != patched.channel_count {
+                return Err(CoreError::InvalidShow(format!(
+                    "cannot update fixture '{}': mode '{}' changed from {}ch to {}ch while used by '{}'",
+                    def.id,
+                    patched.mode_name,
+                    patched.channel_count,
+                    mode.channel_count(),
+                    patched.name
+                )));
+            }
+        }
         if let Some(existing) = self.fixture_library.iter_mut().find(|f| f.id == def.id) {
             *existing = def;
         } else {
             self.fixture_library.push(def);
         }
         Ok(())
+    }
+
+    /// Adds user-saved fixture definitions that are not already present in this show.
+    pub fn merge_missing_fixture_defs(&mut self, defs: &[FixtureDefinition]) {
+        for def in defs {
+            if def.validate().is_err() {
+                continue;
+            }
+            if !self.fixture_library.iter().any(|existing| existing.id == def.id) {
+                self.fixture_library.push(def.clone());
+            }
+        }
     }
 
     pub fn delete_fixture_def(&mut self, fixture_id: &str) -> Result<(), CoreError> {
@@ -524,6 +639,7 @@ impl ShowFile {
                 universe: UniverseId::FIRST,
                 address: DmxAddress::new(1 + (n - 1) * 2).unwrap(),
                 channel_count: 2,
+                icon: None,
             });
         }
 
@@ -543,6 +659,7 @@ impl ShowFile {
                 universe: UniverseId::FIRST,
                 address: DmxAddress::new(17 + (n - 1) * 8).unwrap(),
                 channel_count: 8,
+                icon: None,
             });
         }
 
@@ -557,6 +674,7 @@ impl ShowFile {
                 universe: UniverseId::FIRST,
                 address: DmxAddress::new(81 + (n - 1) * 16).unwrap(),
                 channel_count: 16,
+                icon: None,
             });
         }
 
@@ -967,6 +1085,7 @@ mod tests {
             universe: UniverseId::FIRST,
             address: DmxAddress::new(16).unwrap(),
             channel_count: 2,
+            icon: None,
         };
         let err = show.add_patch(conflict).unwrap_err();
         assert!(matches!(
@@ -987,6 +1106,7 @@ mod tests {
             universe: UniverseId::FIRST,
             address: DmxAddress::new(510).unwrap(),
             channel_count: 8,
+            icon: None,
         };
         assert!(matches!(
             show.add_patch(overflow),
@@ -1027,5 +1147,103 @@ mod tests {
         assert!(parsed.cues.is_empty());
         assert_eq!(parsed.timeline_duration_ms, 60_000);
         assert_eq!(parsed.timecode_fps, TimecodeFps::Fps30);
+    }
+
+    #[test]
+    fn batch_patch_is_atomic_and_next_free_address_tracks_gaps() {
+        let mut show = ShowFile::default_club_show();
+        assert_eq!(
+            show.next_free_address(UniverseId::FIRST, 2),
+            Some(DmxAddress::new(113).unwrap())
+        );
+
+        // Removing wash-1 opens a 2-channel gap at 1..=2.
+        show.remove_patch("wash-1").unwrap();
+        assert_eq!(
+            show.next_free_address(UniverseId::FIRST, 2),
+            Some(DmxAddress::new(1).unwrap())
+        );
+        assert_eq!(
+            show.next_free_address(UniverseId::FIRST, 8),
+            Some(DmxAddress::new(113).unwrap())
+        );
+
+        // Batch where the second item collides rejects the entire batch.
+        let bad_batch = vec![
+            PatchedFixture {
+                id: "extra-1".to_string(),
+                name: "加燈 1".to_string(),
+                fixture_id: "generic-wash-2ch".to_string(),
+                mode_name: "2CH".to_string(),
+                universe: UniverseId::FIRST,
+                address: DmxAddress::new(113).unwrap(),
+                channel_count: 2,
+                icon: None,
+            },
+            PatchedFixture {
+                id: "extra-2".to_string(),
+                name: "加燈 2".to_string(),
+                fixture_id: "generic-wash-2ch".to_string(),
+                mode_name: "2CH".to_string(),
+                universe: UniverseId::FIRST,
+                address: DmxAddress::new(16).unwrap(),
+                channel_count: 2,
+                icon: None,
+            },
+        ];
+        assert!(show.add_patch_batch(bad_batch).is_err());
+        assert!(show.find_patched("extra-1").is_none());
+
+        // Valid batch commits atomically.
+        let ok_batch = vec![
+            PatchedFixture {
+                id: "extra-1".to_string(),
+                name: "加燈 1".to_string(),
+                fixture_id: "generic-wash-2ch".to_string(),
+                mode_name: "2CH".to_string(),
+                universe: UniverseId::FIRST,
+                address: DmxAddress::new(113).unwrap(),
+                channel_count: 2,
+                icon: Some("focus".to_string()),
+            },
+            PatchedFixture {
+                id: "extra-2".to_string(),
+                name: "加燈 2".to_string(),
+                fixture_id: "generic-wash-2ch".to_string(),
+                mode_name: "2CH".to_string(),
+                universe: UniverseId::FIRST,
+                address: DmxAddress::new(115).unwrap(),
+                channel_count: 2,
+                icon: None,
+            },
+        ];
+        show.add_patch_batch(ok_batch).unwrap();
+        assert!(show.find_patched("extra-1").is_some());
+        assert!(show.find_patched("extra-2").is_some());
+    }
+
+    #[test]
+    fn update_patch_meta_preserves_id_and_upsert_guards_in_use_channel_count() {
+        let mut show = ShowFile::default_club_show();
+        show.update_patch_meta(
+            "wash-2",
+            "主唱左面光".to_string(),
+            Some("focus".to_string()),
+        )
+        .unwrap();
+        let w2 = show.find_patched("wash-2").unwrap();
+        assert_eq!(w2.name, "主唱左面光");
+        assert_eq!(w2.icon.as_deref(), Some("focus"));
+        assert!(show.find_group("all-wash").unwrap().fixture_ids.contains(&"wash-2".to_string()));
+
+        // Reject shrinking/changing channel count of an in-use fixture mode.
+        let mut changed = show.find_fixture_def("generic-wash-2ch").unwrap().clone();
+        changed.modes[0].channels.pop();
+        assert!(show.upsert_fixture_def(changed).is_err());
+
+        // Allow metadata/icon update when modes & channel count stay compatible.
+        let mut meta_only = show.find_fixture_def("generic-wash-2ch").unwrap().clone();
+        meta_only.icon = Some("sun".to_string());
+        assert!(show.upsert_fixture_def(meta_only).is_ok());
     }
 }

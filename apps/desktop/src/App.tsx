@@ -548,8 +548,12 @@ export default function App() {
           />
         ) : activeTab === 'channels' ? (
           <ChannelsView snapshot={snapshot} unit={unit} onCommand={sendCommand} />
-        ) : activeTab === 'patch' ? (
-          <FixturesPatchView snapshot={snapshot} sendChecked={sendChecked} />
+        ) : activeTab === 'patch' && connRef.current ? (
+          <FixturesPatchView
+            snapshot={snapshot}
+            connection={connRef.current}
+            sendChecked={sendChecked}
+          />
         ) : connRef.current ? (
           <ShowRemoteView
             snapshot={snapshot}

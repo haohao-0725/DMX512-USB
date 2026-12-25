@@ -75,6 +75,15 @@ fn export_split_json(
 }
 
 #[tauri::command]
+fn export_fixture_json(
+    fixture_id: String,
+    state: tauri::State<'_, Mutex<AppState>>,
+) -> Result<String, String> {
+    let host = Arc::clone(&state.lock().expect("app state lock poisoned").host);
+    host.export_fixture_json(&fixture_id)
+}
+
+#[tauri::command]
 fn execute_command(
     cmd: commands::EngineCommand,
     state: tauri::State<'_, Mutex<AppState>>,
@@ -134,6 +143,8 @@ fn list_project_files(dir_path: String) -> Result<Vec<commands::ProjectFileEntry
             "stage"
         } else if lower.ends_with(".dmxtimeline.json") {
             "timeline"
+        } else if lower.ends_with(".dmxfixture.json") {
+            "fixture"
         } else if lower.ends_with(".json") {
             "show"
         } else {
@@ -203,6 +214,7 @@ pub fn run() {
             load_show_file,
             export_show_json,
             export_split_json,
+            export_fixture_json,
             load_project_file,
             list_project_files,
             check_audio_file_exists,
@@ -212,6 +224,7 @@ pub fn run() {
             let handle = app.handle().clone();
             if let Ok(cfg_dir) = handle.path().app_config_dir() {
                 host_for_setup.attach_remote_pages_path(cfg_dir.join("remote-pages.json"));
+                host_for_setup.attach_user_fixtures_dir(cfg_dir.join("fixtures"));
             }
             let resolver: AssetResolver = Arc::new(move |path: &str| {
                 let asset = handle.asset_resolver().get(path.to_string())?;

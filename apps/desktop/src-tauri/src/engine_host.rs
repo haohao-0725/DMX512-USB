@@ -3,7 +3,9 @@ use crate::commands::{
     RemotePage, ServerMessage,
 };
 use crate::server::discover_lan_urls;
-use dmx_core::{EngineState, PatchFile, ShowFile, StageLayout, TimelineFile, UNIVERSE_LEN};
+use dmx_core::{
+    EngineState, FixtureDefinition, PatchFile, ShowFile, StageLayout, TimelineFile, UNIVERSE_LEN,
+};
 use dmx_driver_api::{DeviceInfo, DmxOutput, DmxOutputProvider, OutputState, OutputStatus};
 use dmx_driver_cyl_6602::{Cyl6602Output, Cyl6602Provider};
 use dmx_driver_simulator::{SimulatorOutput, SimulatorProvider};
@@ -45,6 +47,8 @@ pub struct EngineHost {
     remote_clients: Arc<AtomicUsize>,
     remote_pages: Arc<Mutex<Vec<RemotePage>>>,
     remote_pages_path: Mutex<Option<PathBuf>>,
+    user_fixtures: Arc<Mutex<Vec<FixtureDefinition>>>,
+    user_fixtures_dir: Mutex<Option<PathBuf>>,
     server_port: u16,
     lan_urls: Arc<Mutex<Vec<String>>>,
     /// Shared monotonic origin used by BOTH `execute()` and the 40 fps `tick()` loop.
@@ -67,6 +71,69 @@ fn save_remote_pages_to_disk(path: &Path, pages: &[RemotePage]) {
             warn!(error = %err, path = %path.display(), "failed to persist remote pages");
         }
     }
+}
+
+fn is_safe_fixture_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn load_user_fixtures_from_dir(dir: &Path) -> Vec<FixtureDefinition> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut loaded = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !name.ends_with(".dmxfixture.json") && !name.ends_with(".json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        match FixtureDefinition::from_json(&raw) {
+            Ok(def) => {
+                if !loaded.iter().any(|d: &FixtureDefinition| d.id == def.id) {
+                    loaded.push(def);
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, path = %path.display(), "skipping invalid user fixture file");
+            }
+        }
+    }
+    loaded.sort_by(|a, b| a.id.cmp(&b.id));
+    loaded
+}
+
+fn save_user_fixture_to_dir(dir: &Path, fixture: &FixtureDefinition) -> Result<(), String> {
+    fixture.validate().map_err(|e| e.to_string())?;
+    if !is_safe_fixture_id(&fixture.id) {
+        return Err("無效的燈庫 ID".to_string());
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("無法建立個人燈庫目錄：{e}"))?;
+    let json = fixture
+        .to_fixture_file_json_pretty()
+        .map_err(|e| e.to_string())?;
+    let target = dir.join(format!("{}.dmxfixture.json", fixture.id));
+    fs::write(&target, json).map_err(|e| format!("無法寫入個人燈庫檔案：{e}"))
+}
+
+fn delete_user_fixture_from_dir(dir: &Path, fixture_id: &str) -> Result<(), String> {
+    if !is_safe_fixture_id(fixture_id) {
+        return Err("無效的燈庫 ID".to_string());
+    }
+    let target = dir.join(format!("{fixture_id}.dmxfixture.json"));
+    if target.is_file() {
+        fs::remove_file(&target).map_err(|e| format!("無法刪除個人燈庫檔案：{e}"))?;
+    }
+    Ok(())
 }
 
 fn build_engine_tick(eng: &EngineState) -> EngineTick {
@@ -186,6 +253,7 @@ impl EngineHost {
         let (ws_tx, _) = broadcast::channel(64);
         let remote_clients = Arc::new(AtomicUsize::new(0));
         let remote_pages = Arc::new(Mutex::new(Vec::new()));
+        let user_fixtures = Arc::new(Mutex::new(Vec::new()));
         let lan_urls = Arc::new(Mutex::new(initial_lan_urls));
 
         let engine_ref = Arc::clone(&engine);
@@ -194,6 +262,7 @@ impl EngineHost {
         let ws_tx_ref = ws_tx.clone();
         let remote_ref = Arc::clone(&remote_clients);
         let remote_pages_ref = Arc::clone(&remote_pages);
+        let user_fixtures_ref = Arc::clone(&user_fixtures);
         let lan_urls_ref = Arc::clone(&lan_urls);
 
         let worker = thread::Builder::new()
@@ -353,6 +422,10 @@ impl EngineHost {
                                 .lock()
                                 .expect("remote_pages lock poisoned")
                                 .clone();
+                            let u_fixtures = user_fixtures_ref
+                                .lock()
+                                .expect("user_fixtures lock poisoned")
+                                .clone();
                             let snap = ConsoleSnapshot {
                                 engine: eng_snap,
                                 active_device: st.active_device,
@@ -363,6 +436,7 @@ impl EngineHost {
                                 lan_urls: urls,
                                 remote_client_count: remote_ref.load(Ordering::Relaxed),
                                 remote_pages: pages,
+                                user_fixtures: u_fixtures,
                                 last_command_error: st.last_hardware_error.clone(),
                             };
                             if let Ok(json) = serde_json::to_string(&ServerMessage::State {
@@ -414,6 +488,8 @@ impl EngineHost {
             remote_clients,
             remote_pages,
             remote_pages_path: Mutex::new(None),
+            user_fixtures,
+            user_fixtures_dir: Mutex::new(None),
             server_port,
             lan_urls,
             start_instant,
@@ -431,6 +507,24 @@ impl EngineHost {
             .remote_pages_path
             .lock()
             .expect("remote_pages_path lock poisoned") = Some(path);
+        self.broadcast_state();
+    }
+
+    /// Attaches a local user fixture library folder and merges missing definitions without dirtying the patch.
+    pub fn attach_user_fixtures_dir(&self, dir: PathBuf) {
+        let loaded = load_user_fixtures_from_dir(&dir);
+        *self
+            .user_fixtures
+            .lock()
+            .expect("user_fixtures lock poisoned") = loaded.clone();
+        *self
+            .user_fixtures_dir
+            .lock()
+            .expect("user_fixtures_dir lock poisoned") = Some(dir);
+        if !loaded.is_empty() {
+            let mut eng = self.engine.lock().expect("engine lock poisoned");
+            eng.merge_user_fixture_defs(&loaded);
+        }
         self.broadcast_state();
     }
 
@@ -472,6 +566,11 @@ impl EngineHost {
             .lock()
             .expect("remote_pages lock poisoned")
             .clone();
+        let u_fixtures = self
+            .user_fixtures
+            .lock()
+            .expect("user_fixtures lock poisoned")
+            .clone();
         ConsoleSnapshot {
             engine: eng_snap,
             active_device: st.active_device,
@@ -482,6 +581,7 @@ impl EngineHost {
             lan_urls: urls,
             remote_client_count: self.remote_clients.load(Ordering::Relaxed),
             remote_pages: pages,
+            user_fixtures: u_fixtures,
             last_command_error: last_command_error.or(st.last_hardware_error),
         }
     }
@@ -549,6 +649,16 @@ impl EngineHost {
             .map_err(|e| e.to_string())
     }
 
+    pub fn export_fixture_json(&self, fixture_id: &str) -> Result<String, String> {
+        let eng = self.engine.lock().expect("engine lock poisoned");
+        let def = eng
+            .show()
+            .find_fixture_def(fixture_id)
+            .ok_or_else(|| format!("找不到燈庫定義：{fixture_id}"))?;
+        def.to_fixture_file_json_pretty()
+            .map_err(|e| e.to_string())
+    }
+
     pub fn import_any_json(&self, json: &str) -> Result<(String, ConsoleSnapshot), String> {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(json) {
             if let Some(kind) = val.get("kind").and_then(|v| v.as_str()) {
@@ -580,8 +690,30 @@ impl EngineHost {
                         self.broadcast_state();
                         return Ok(("timeline".to_string(), self.snapshot(None)));
                     }
+                    "dmx-fixture" => {
+                        let def = FixtureDefinition::from_json(json).map_err(|e| e.to_string())?;
+                        {
+                            let mut eng = self.engine.lock().expect("engine lock poisoned");
+                            eng.upsert_fixture_def(def).map_err(|e| e.to_string())?;
+                        }
+                        self.broadcast_state();
+                        return Ok(("fixture".to_string(), self.snapshot(None)));
+                    }
                     _ => {}
                 }
+            } else if val.get("modes").is_some()
+                && val.get("emitterType").is_some()
+                && val.get("category").is_some()
+                && val.get("patch").is_none()
+            {
+                // Backward compatibility with legacy standalone fixture files lacking `"kind"`.
+                let def = FixtureDefinition::from_json(json).map_err(|e| e.to_string())?;
+                {
+                    let mut eng = self.engine.lock().expect("engine lock poisoned");
+                    eng.upsert_fixture_def(def).map_err(|e| e.to_string())?;
+                }
+                self.broadcast_state();
+                return Ok(("fixture".to_string(), self.snapshot(None)));
             }
         }
         let snap = self.import_show_json(json)?;
@@ -682,6 +814,51 @@ impl EngineHost {
                 {
                     save_remote_pages_to_disk(&path, &snapshot_pages);
                 }
+            }
+            EngineCommand::SaveUserFixture { mut fixture } => {
+                fixture.kind = Some(dmx_core::FIXTURE_FILE_KIND.to_string());
+                fixture.validate().map_err(|e| e.to_string())?;
+                if let Some(dir) = self
+                    .user_fixtures_dir
+                    .lock()
+                    .expect("user_fixtures_dir lock poisoned")
+                    .clone()
+                {
+                    save_user_fixture_to_dir(&dir, &fixture)?;
+                }
+                {
+                    let mut list = self
+                        .user_fixtures
+                        .lock()
+                        .expect("user_fixtures lock poisoned");
+                    if let Some(existing) = list.iter_mut().find(|d| d.id == fixture.id) {
+                        *existing = fixture.clone();
+                    } else {
+                        list.push(fixture.clone());
+                        list.sort_by(|a, b| a.id.cmp(&b.id));
+                    }
+                }
+                // Keep current show synchronized when compatible (do not fail personal save if in-use).
+                let mut eng = self.engine.lock().expect("engine lock poisoned");
+                if eng.show().find_fixture_def(&fixture.id).is_none() {
+                    eng.merge_user_fixture_defs(&[fixture]);
+                } else {
+                    let _ = eng.upsert_fixture_def(fixture);
+                }
+            }
+            EngineCommand::DeleteUserFixture { fixture_id } => {
+                if let Some(dir) = self
+                    .user_fixtures_dir
+                    .lock()
+                    .expect("user_fixtures_dir lock poisoned")
+                    .clone()
+                {
+                    delete_user_fixture_from_dir(&dir, &fixture_id)?;
+                }
+                self.user_fixtures
+                    .lock()
+                    .expect("user_fixtures lock poisoned")
+                    .retain(|d| d.id != fixture_id);
             }
             EngineCommand::RefreshLanUrls => {
                 let fresh = discover_lan_urls(self.server_port);
@@ -825,6 +1002,13 @@ impl EngineHost {
                     EngineCommand::AddPatch { item } => {
                         eng.add_patch(item).map_err(|e| e.to_string())?;
                     }
+                    EngineCommand::AddPatchBatch { items } => {
+                        eng.add_patch_batch(items).map_err(|e| e.to_string())?;
+                    }
+                    EngineCommand::UpdatePatchMeta { id, name, icon } => {
+                        eng.update_patch_meta(&id, name, icon)
+                            .map_err(|e| e.to_string())?;
+                    }
                     EngineCommand::RemovePatch { id } => {
                         eng.remove_patch(&id).map_err(|e| e.to_string())?;
                     }
@@ -855,14 +1039,22 @@ impl EngineHost {
                             .map_err(|e| e.to_string())?;
                     }
                     EngineCommand::ResetBlankShow => {
-                        eng.set_show(ShowFile::blank_show())
-                            .map_err(|e| e.to_string())?;
+                        let mut blank = ShowFile::blank_show();
+                        let u_fixtures = self
+                            .user_fixtures
+                            .lock()
+                            .expect("user_fixtures lock poisoned")
+                            .clone();
+                        blank.merge_missing_fixture_defs(&u_fixtures);
+                        eng.set_show(blank).map_err(|e| e.to_string())?;
                     }
                     EngineCommand::ResetBlankTimeline => {
                         eng.reset_blank_timeline();
                     }
                     EngineCommand::UpsertRemotePage { .. }
                     | EngineCommand::DeleteRemotePage { .. }
+                    | EngineCommand::SaveUserFixture { .. }
+                    | EngineCommand::DeleteUserFixture { .. }
                     | EngineCommand::RefreshLanUrls
                     | EngineCommand::RescanDevices
                     | EngineCommand::SwitchDevice { .. } => unreachable!(),

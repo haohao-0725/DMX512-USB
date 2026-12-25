@@ -5,11 +5,13 @@
   "required": ["schemaVersion", "id", "manufacturer", "model", "category", "emitterType", "modes"],
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "dmx-fixture" },
     "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
     "manufacturer": { "type": "string", "minLength": 1 },
     "model": { "type": "string", "minLength": 1 },
     "category": { "type": "string", "enum": ["wash", "par", "moving-head", "strobe", "dimmer", "other"] },
     "emitterType": { "type": "string", "enum": ["single-color", "discrete-rgbw", "mixed-rgb", "discharge-beam"] },
+    "icon": { "type": "string", "pattern": "^[a-z0-9-]+$" },
     "notes": { "type": "string" },
     "modes": {
       "type": "array",

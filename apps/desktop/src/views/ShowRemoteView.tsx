@@ -107,7 +107,7 @@ export function ShowRemoteView({
           <div>
             <h2 className="text-sm font-semibold text-[#ededed]">拆分存檔管理（Patch / 3D 舞台 / 燈表）</h2>
             <p className="text-xs text-[#85858b] mt-1">
-              三種檔案各自獨立、帶 schemaVersion 1；讀取時會自動辨識類型，只替換對應區塊。
+              Patch、3D 舞台、燈表與單一燈庫（.dmxfixture.json）各自獨立、帶 schemaVersion 1；讀取時會自動辨識類型，只替換對應區塊。
             </p>
           </div>
 

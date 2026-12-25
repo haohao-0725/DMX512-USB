@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- 獨立燈庫檔案格式 **`*.dmxfixture.json`**（`kind: "dmx-fixture"`、`schemaVersion: 1`），支援原生匯入／匯出對話框與 `FolderPanel` 資料夾清單辨識，並向下相容無 `kind` 的舊式 `fixtures/generic/*.json`
+- **本機個人燈庫目錄**（`app_config_dir()/fixtures/`）：可在燈庫清單一鍵保存／移除自訂燈具，啟動與開新空白 Patch 時自動合併載入且不污染 `dirtyPatch`
+- **燈具單色線條圖示**（`icon` 欄位，12 款 `lucide-react` 預設圖示）：可設定於燈庫預設或個別 Patch 燈具覆寫，同步顯示於燈庫清單、Patch 表格與現場控制預覽條（`FixturePreviewStrip` 並將頻閃 / 調光 / 其他獨立標示）
+- Patch **批次新增**（`1..=64` 顆原子驗證，背景自動產生唯一 `ID`，進階選項可自訂）與 **行內改名 / 換圖示**（保留穩定 `ID` 不破壞群組、場景、3D 舞台與燈表綁定）
+- 互動式 **1–512 通道視覺化佔用條**（顯示燈具區塊、空位點擊填入起始位址、批次新增範圍預覽與衝突警示色）
+- 燈庫編輯器補齊 **廠牌（`manufacturer`）**、**多模式（`modes`）新增／切換／刪除**、中文類別／光源／角色標籤、HTP 勾選與快速範本（`2ch 面光` / `8ch RGBW` / `16ch Beam` / `空白 1ch`）
+
+### Fixed
+
+- 修復刪除 Patch、變更起始位址或載入其他 Patch 後，「新增 Patch」表單的 **起始位址不會自動更新** 的問題（改為即時計算可用位址，支援「補空位」與「接尾端」一鍵切換）
+- 防止更新已被 Patch 引用之燈庫時意外變更模式名稱或通道數（`upsert_fixture_def` 新增相容性防護）
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

@@ -151,6 +151,15 @@ pub enum EngineCommand {
     AddPatch {
         item: PatchedFixture,
     },
+    AddPatchBatch {
+        items: Vec<PatchedFixture>,
+    },
+    UpdatePatchMeta {
+        id: String,
+        name: String,
+        #[serde(default)]
+        icon: Option<String>,
+    },
     RemovePatch {
         id: String,
     },
@@ -180,6 +189,12 @@ pub enum EngineCommand {
     DeleteRemotePage {
         page_id: String,
     },
+    SaveUserFixture {
+        fixture: FixtureDefinition,
+    },
+    DeleteUserFixture {
+        fixture_id: String,
+    },
     RefreshLanUrls,
     RescanDevices,
     SwitchDevice {
@@ -200,6 +215,7 @@ pub struct ConsoleSnapshot {
     pub lan_urls: Vec<String>,
     pub remote_client_count: usize,
     pub remote_pages: Vec<RemotePage>,
+    pub user_fixtures: Vec<FixtureDefinition>,
     pub last_command_error: Option<String>,
 }
 
@@ -252,7 +268,7 @@ pub struct ConsoleTick {
 pub struct ProjectFileEntry {
     pub name: String,
     pub path: String,
-    /// `"patch"` | `"stage"` | `"timeline"` | `"show"`
+    /// `"patch"` | `"stage"` | `"timeline"` | `"fixture"` | `"show"`
     pub kind: String,
 }
 

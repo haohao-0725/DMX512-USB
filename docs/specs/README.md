@@ -30,3 +30,4 @@
 | [SPEC-0005](SPEC-0005-3d-preview-and-timeline.md) | 簡易 3D 舞台預覽、Cue List 與時間碼 Timeline | done | 4 |
 | [SPEC-0006](SPEC-0006-custom-stage-fx-and-live-editing.md) | 自訂 3D 舞台、動態燈表效果、拆分檔案格式與現場編輯強化 | done | 4 |
 | [SPEC-0007](SPEC-0007-dynamic-scope-multilayer-cue-and-audio-path.md) | 動態覆蓋目標、多層 FX Cue 與音檔路徑自動連結 | done | 4 |
+| [SPEC-0008](SPEC-0008-fixture-library-icons-and-patch-ux.md) | 獨立燈庫檔案、燈具圖示與 Patch 體驗升級 | in-progress | 4 |

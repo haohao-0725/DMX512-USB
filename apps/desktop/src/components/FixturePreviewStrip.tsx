@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FixtureIcon } from './FixtureIcon';
 import type { FixtureDefinition, PatchedFixture } from '../types';
 
 interface FixturePreviewStripProps {
@@ -60,12 +61,13 @@ export function FixturePreviewStrip({
 
   const washes = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'wash');
   const pars = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'par');
-  const others = patch.filter((p) => {
+  const movingHeads = patch.filter((p) => defMap.get(p.fixtureId)?.category === 'moving-head');
+  const extras = patch.filter((p) => {
     const cat = defMap.get(p.fixtureId)?.category;
-    return cat !== 'wash' && cat !== 'par';
+    return cat !== 'wash' && cat !== 'par' && cat !== 'moving-head';
   });
 
-  const orderedIds = [...washes, ...pars, ...others].map((p) => p.id);
+  const orderedIds = [...washes, ...pars, ...movingHeads, ...extras].map((p) => p.id);
 
   // Only tick a visual strobe animation frame when at least one fixture actively strobes.
   const anyStrobing = patch.some((p) => {
@@ -130,8 +132,15 @@ export function FixturePreviewStrip({
             </span>
           ) : null}
         </div>
-        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
-          {p.name}
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] flex items-center justify-center gap-1 min-w-0">
+          <FixtureIcon
+            icon={p.icon}
+            defIcon={defMap.get(p.fixtureId)?.icon}
+            category={defMap.get(p.fixtureId)?.category}
+            size={12}
+            className="shrink-0 opacity-75"
+          />
+          <span className="truncate">{p.name}</span>
         </div>
         <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
@@ -190,8 +199,15 @@ export function FixturePreviewStrip({
             }}
           />
         )}
-        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
-          {p.name}
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] flex items-center justify-center gap-1 min-w-0">
+          <FixtureIcon
+            icon={p.icon}
+            defIcon={defMap.get(p.fixtureId)?.icon}
+            category={defMap.get(p.fixtureId)?.category}
+            size={12}
+            className="shrink-0 opacity-75"
+          />
+          <span className="truncate">{p.name}</span>
         </div>
         <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
@@ -237,8 +253,15 @@ export function FixturePreviewStrip({
             }}
           />
         </div>
-        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] text-center truncate">
-          {p.name}
+        <div className="scribble-strip w-full px-1 py-0.5 text-[11px] flex items-center justify-center gap-1 min-w-0">
+          <FixtureIcon
+            icon={p.icon}
+            defIcon={defMap.get(p.fixtureId)?.icon}
+            category={defMap.get(p.fixtureId)?.category}
+            size={12}
+            className="shrink-0 opacity-75"
+          />
+          <span className="truncate">{p.name}</span>
         </div>
         <span className="font-mono-num text-[11px] text-[#85858b]">{p.address}</span>
       </button>
@@ -320,10 +343,17 @@ export function FixturePreviewStrip({
           </div>
         ) : null}
 
-        {others.length > 0 ? (
+        {movingHeads.length > 0 ? (
           <div className="flex flex-col gap-2">
-            <span className="text-xs text-[#a1a1a6]">搖頭燈 / 其他</span>
-            <div className="flex flex-wrap gap-2">{others.map(renderBeamOrOther)}</div>
+            <span className="text-xs text-[#a1a1a6]">搖頭燈 / Beam</span>
+            <div className="flex flex-wrap gap-2">{movingHeads.map(renderBeamOrOther)}</div>
+          </div>
+        ) : null}
+
+        {extras.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs text-[#a1a1a6]">頻閃 / 調光 / 其他</span>
+            <div className="flex flex-wrap gap-2">{extras.map(renderBeamOrOther)}</div>
           </div>
         ) : null}
       </div>

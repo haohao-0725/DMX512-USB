@@ -30,3 +30,7 @@ date: 2026-12-23
 - `dmx-core` 新增 `stage.rs` 與 `files.rs`（純記憶體 `serde_json` 轉換，零 IO）。
 - `apps/desktop` 透過 Tauri 原生檔案/資料夾對話框處理讀寫與目錄列舉，所有檔案驗證仍在 `dmx-core` 執行。
 - `EngineState` 永遠是唯一事實來源；分別載入 Patch / Stage / Timeline 只替換對應區塊，不破壞其他區塊。
+
+## 後續修訂（2026-12-25，SPEC-0008）
+
+新增第四種獨立單檔格式 **`*.dmxfixture.json`**（`kind: "dmx-fixture"`、`schemaVersion: 1`），並向下相容不含 `kind` 欄位的舊式 `fixtures/generic/*.json`。同時保留 `*.dmxpatch.json` 內的 `fixtureLibrary` 快照，確保跨電腦單檔可攜性；桌面版額外支援本機個人燈庫目錄（`app_config_dir()/fixtures/`）以便跨場次共用。

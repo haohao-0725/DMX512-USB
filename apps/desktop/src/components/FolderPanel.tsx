@@ -16,6 +16,7 @@ const FILE_KIND_LABELS: Record<ProjectFileEntry['kind'], string> = {
   patch: 'Patch',
   stage: '3D 舞台',
   timeline: '燈表歌曲',
+  fixture: '燈庫定義',
   show: '完整場次',
 };
 
@@ -45,7 +46,7 @@ export function FolderPanel({
           <p className="text-xs text-[#85858b] mt-0.5">
             {filterKind === 'timeline'
               ? '直接點選歌曲燈表即可切換，不需離開時間碼與 3D 頁面。'
-              : '選擇存放 Patch、3D 舞台與多首燈表檔案的資料夾。'}
+              : '選擇存放 Patch、燈庫、3D 舞台與多首燈表檔案的資料夾。'}
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

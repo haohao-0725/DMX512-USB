@@ -134,6 +134,7 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/command", post(post_command))
         .route("/api/show/export", get(export_show))
         .route("/api/show/import", post(import_show))
+        .route("/api/export/fixture/{id}", get(export_fixture))
         .route("/api/export/{kind}", get(export_split))
         .route("/api/import", post(import_any))
         .route("/ws", get(ws_handler))
@@ -183,6 +184,33 @@ async fn import_show(State(state): State<ServerState>, body: String) -> Response
         Err(message) => {
             let err = HashMap::from([("error", message)]);
             (StatusCode::BAD_REQUEST, Json(err)).into_response()
+        }
+    }
+}
+
+async fn export_fixture(
+    axum::extract::Path(id): axum::extract::Path<String>,
+    State(state): State<ServerState>,
+) -> Response {
+    match state.host.export_fixture_json(&id) {
+        Ok(json) => (
+            StatusCode::OK,
+            [
+                (
+                    header::CONTENT_TYPE,
+                    "application/json; charset=utf-8".to_string(),
+                ),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{id}.dmxfixture.json\""),
+                ),
+            ],
+            json,
+        )
+            .into_response(),
+        Err(err) => {
+            let body = HashMap::from([("error", err)]);
+            (StatusCode::NOT_FOUND, Json(body)).into_response()
         }
     }
 }
@@ -353,6 +381,7 @@ mod tests {
                     universe: dmx_core::UniverseId::FIRST,
                     address: dmx_core::DmxAddress::new(16).unwrap(),
                     channel_count: 2,
+                    icon: None,
                 },
             })
             .unwrap_err();
@@ -414,6 +443,83 @@ mod tests {
         assert!(is_allowed_cors_origin("http://127.0.0.1:17412"));
         assert!(!is_allowed_cors_origin("https://evil.example.com"));
         assert!(!is_allowed_cors_origin("http://127.0.0.1:notaport"));
+    }
+
+    #[test]
+    fn import_any_and_user_fixtures_support_standalone_dmxfixture_files() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "dmx-user-fixtures-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        let host = EngineHost::start_simulator_only(17412, vec![]);
+        host.attach_user_fixtures_dir(tmp_dir.clone());
+
+        let mut custom = dmx_core::builtin_fixtures().into_iter().next().unwrap();
+        custom.id = "club-fog-1ch".to_string();
+        custom.model = "煙機 1ch".to_string();
+        custom.category = dmx_core::FixtureCategory::Other;
+        custom.icon = Some("wind".to_string());
+        custom.modes = vec![dmx_core::FixtureMode {
+            name: "1CH".to_string(),
+            channels: vec![dmx_core::ChannelDef {
+                index: 1,
+                name: "出煙".to_string(),
+                role: dmx_core::ChannelRole::Macro,
+                default: 0,
+                htp: Some(false),
+                capabilities: Vec::new(),
+            }],
+        }];
+
+        // Legacy raw JSON without `kind` imports cleanly.
+        let legacy_json = custom.to_json_pretty().unwrap();
+        let (kind1, snap1) = host.import_any_json(&legacy_json).unwrap();
+        assert_eq!(kind1, "fixture");
+        assert!(snap1.engine.show.fixture_library.iter().any(|f| f.id == "club-fog-1ch"));
+
+        // Standalone envelope with `kind: "dmx-fixture"` exports and re-imports cleanly.
+        let env_json = host.export_fixture_json("club-fog-1ch").unwrap();
+        assert!(env_json.contains("\"kind\": \"dmx-fixture\""));
+        let (kind2, _) = host.import_any_json(&env_json).unwrap();
+        assert_eq!(kind2, "fixture");
+
+        // Saving to personal library persists across restart and auto-loads into blank shows.
+        host.execute(EngineCommand::SaveUserFixture {
+            fixture: custom.clone(),
+        })
+        .unwrap();
+        host.shutdown();
+
+        let host2 = EngineHost::start_simulator_only(17412, vec![]);
+        host2.attach_user_fixtures_dir(tmp_dir.clone());
+        let snap2 = host2.snapshot(None);
+        assert!(!snap2.engine.dirty_patch);
+        assert!(snap2.user_fixtures.iter().any(|f| f.id == "club-fog-1ch"));
+        assert!(snap2
+            .engine
+            .show
+            .fixture_library
+            .iter()
+            .any(|f| f.id == "club-fog-1ch"));
+
+        let snap_blank = host2.execute(EngineCommand::ResetBlankShow).unwrap();
+        assert!(snap_blank
+            .engine
+            .show
+            .fixture_library
+            .iter()
+            .any(|f| f.id == "club-fog-1ch"));
+
+        host2
+            .execute(EngineCommand::DeleteUserFixture {
+                fixture_id: "club-fog-1ch".to_string(),
+            })
+            .unwrap();
+        assert!(host2.snapshot(None).user_fixtures.is_empty());
+        host2.shutdown();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]

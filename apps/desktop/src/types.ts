@@ -62,11 +62,13 @@ export interface FixtureMode {
 
 export interface FixtureDefinition {
   schemaVersion: number;
+  kind?: string;
   id: string;
   manufacturer: string;
   model: string;
   category: FixtureCategory;
   emitterType: EmitterType;
+  icon?: string;
   notes?: string;
   modes: FixtureMode[];
 }
@@ -79,6 +81,7 @@ export interface PatchedFixture {
   universe: number;
   address: number;
   channelCount: number;
+  icon?: string;
 }
 
 export interface FixtureGroup {
@@ -266,7 +269,7 @@ export interface ShowFile {
 export interface ProjectFileEntry {
   name: string;
   path: string;
-  kind: 'patch' | 'stage' | 'timeline' | 'show';
+  kind: 'patch' | 'stage' | 'timeline' | 'fixture' | 'show';
 }
 
 export interface DeviceCapabilities {
@@ -342,6 +345,7 @@ export interface ConsoleSnapshot {
   lanUrls: string[];
   remoteClientCount: number;
   remotePages: RemotePage[];
+  userFixtures?: FixtureDefinition[];
   lastCommandError?: string;
 }
 
@@ -437,6 +441,8 @@ export type EngineCommand =
   | { type: 'upsertFixtureDef'; fixture: FixtureDefinition }
   | { type: 'deleteFixtureDef'; fixture_id: string }
   | { type: 'addPatch'; item: PatchedFixture }
+  | { type: 'addPatchBatch'; items: PatchedFixture[] }
+  | { type: 'updatePatchMeta'; id: string; name: string; icon?: string | null }
   | { type: 'removePatch'; id: string }
   | { type: 'updatePatchAddress'; id: string; universe: number; address: number }
   | { type: 'loadShow'; show: ShowFile }
@@ -445,11 +451,29 @@ export type EngineCommand =
   | { type: 'resetBlankTimeline' }
   | { type: 'upsertRemotePage'; page: RemotePage }
   | { type: 'deleteRemotePage'; page_id: string }
+  | { type: 'saveUserFixture'; fixture: FixtureDefinition }
+  | { type: 'deleteUserFixture'; fixture_id: string }
   | { type: 'refreshLanUrls' }
   | { type: 'rescanDevices' }
   | { type: 'switchDevice'; device_id: string };
 
 export type DisplayUnit = 'dmx' | 'percent';
+
+export const FIXTURE_CATEGORY_LABELS: Record<FixtureCategory, string> = {
+  wash: '面光燈',
+  par: '彩光燈（Par）',
+  'moving-head': '搖頭燈 / Beam',
+  strobe: '頻閃燈',
+  dimmer: '調光器',
+  other: '其他 / 效果機',
+};
+
+export const EMITTER_TYPE_LABELS: Record<EmitterType, string> = {
+  'single-color': '單色光源',
+  'discrete-rgbw': '分區固定色燈珠（RGBW）',
+  'mixed-rgb': '全彩混光（RGB）',
+  'discharge-beam': '氣體放電光束（Beam）',
+};
 
 export const CHANNEL_ROLE_LABELS: Record<ChannelRole, string> = {
   dimmer: '亮度 (dimmer)',

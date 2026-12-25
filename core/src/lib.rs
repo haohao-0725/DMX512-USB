@@ -21,7 +21,7 @@ pub use engine::{EngineSnapshot, EngineState};
 pub use files::{PatchFile, TimelineFile, PATCH_FILE_KIND, TIMELINE_FILE_KIND};
 pub use fixture::{
     builtin_fixtures, CapabilityRange, ChannelDef, ChannelRole, EmitterType, FixtureCategory,
-    FixtureDefinition, FixtureMode, FIXTURE_SCHEMA_VERSION,
+    FixtureDefinition, FixtureMode, FIXTURE_FILE_KIND, FIXTURE_SCHEMA_VERSION,
 };
 pub use merger::{Fade, MergeLayer, MergeMode, Merger};
 pub use show::{

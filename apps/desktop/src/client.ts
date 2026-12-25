@@ -17,7 +17,28 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
 }
 
-export type SplitFileKind = 'patch' | 'stage' | 'timeline' | 'show';
+export type SplitFileKind = 'patch' | 'stage' | 'timeline' | 'fixture' | 'show';
+
+const SPLIT_EXT_MAP: Record<SplitFileKind, { ext: string; filterLabel: string }> = {
+  patch: { ext: '.dmxpatch.json', filterLabel: 'DMX Patch 檔 (*.dmxpatch.json)' },
+  stage: { ext: '.dmxstage.json', filterLabel: 'DMX 3D 舞台檔 (*.dmxstage.json)' },
+  timeline: { ext: '.dmxtimeline.json', filterLabel: 'DMX 燈表檔 (*.dmxtimeline.json)' },
+  fixture: { ext: '.dmxfixture.json', filterLabel: 'DMX 燈庫檔 (*.dmxfixture.json)' },
+  show: { ext: '.json', filterLabel: 'DMX 完整場次 (*.json)' },
+};
+
+function stripSplitExtensions(name: string): string {
+  return name
+    .replace(/\.(dmxpatch|dmxstage|dmxtimeline|dmxfixture)\.json$/i, '')
+    .replace(/\.json$/i, '');
+}
+
+function ensureSplitExtension(rawPath: string, ext: string): string {
+  const lower = rawPath.toLowerCase();
+  if (lower.endsWith(ext.toLowerCase())) return rawPath;
+  const cleaned = stripSplitExtensions(rawPath);
+  return `${cleaned}${ext}`;
+}
 
 export interface ConsoleConnection {
   sendCommand: (cmd: EngineCommand) => void;
@@ -26,6 +47,10 @@ export interface ConsoleConnection {
     kind: SplitFileKind,
     defaultName: string,
     opts?: { name?: string; audioFileName?: string },
+  ) => Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveFixtureWithDialog: (
+    fixtureId: string,
+    defaultStem?: string,
   ) => Promise<{ ok: boolean; path?: string; error?: string }>;
   loadProjectFileWithDialog: () => Promise<{ ok: boolean; error?: string; snapshot?: ConsoleSnapshot }>;
   loadProjectFileByPath: (
@@ -203,24 +228,6 @@ export function createConsoleConnection(
     }
   };
 
-const SPLIT_EXT_MAP: Record<SplitFileKind, { ext: string; filterLabel: string }> = {
-  patch: { ext: '.dmxpatch.json', filterLabel: 'DMX Patch 檔 (*.dmxpatch.json)' },
-  stage: { ext: '.dmxstage.json', filterLabel: 'DMX 3D 舞台檔 (*.dmxstage.json)' },
-  timeline: { ext: '.dmxtimeline.json', filterLabel: 'DMX 燈表檔 (*.dmxtimeline.json)' },
-  show: { ext: '.json', filterLabel: 'DMX 完整場次 (*.json)' },
-};
-
-function stripSplitExtensions(name: string): string {
-  return name.replace(/\.(dmxpatch|dmxstage|dmxtimeline)\.json$/i, '').replace(/\.json$/i, '');
-}
-
-function ensureSplitExtension(rawPath: string, ext: string): string {
-  const lower = rawPath.toLowerCase();
-  if (lower.endsWith(ext.toLowerCase())) return rawPath;
-  const cleaned = rawPath.replace(/\.(dmxpatch|dmxstage|dmxtimeline)\.json$/i, '').replace(/\.json$/i, '');
-  return `${cleaned}${ext}`;
-}
-
   const saveSplitWithDialog = async (
     kind: SplitFileKind,
     defaultName: string,
@@ -273,6 +280,55 @@ function ensureSplitExtension(rawPath: string, ext: string): string {
       a.click();
       URL.revokeObjectURL(url);
       sendCommand({ type: 'clearDirty', kind });
+      return { ok: true, path: downloadName };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const saveFixtureWithDialog = async (
+    fixtureId: string,
+    defaultStem?: string,
+  ): Promise<{ ok: boolean; path?: string; error?: string }> => {
+    try {
+      const meta = SPLIT_EXT_MAP.fixture;
+      const stemOnly = stripSplitExtensions(defaultStem || fixtureId);
+      if (isTauriRuntime()) {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const json = await invoke<string>('export_fixture_json', { fixtureId });
+        const { confirm, save } = await import('@tauri-apps/plugin-dialog');
+        const picked = await save({
+          defaultPath: stemOnly,
+          filters: [{ name: meta.filterLabel, extensions: ['json'] }],
+        });
+        if (!picked) return { ok: false };
+        const finalPath = ensureSplitExtension(picked, meta.ext);
+        if (finalPath !== picked) {
+          const exists = await invoke<boolean>('check_audio_file_exists', { path: finalPath });
+          if (exists) {
+            const overwrite = await confirm(`檔案「${finalPath}」已存在，確定要覆蓋嗎？`, {
+              title: '覆蓋檔案確認',
+              kind: 'warning',
+              okLabel: '覆蓋',
+              cancelLabel: '取消',
+            });
+            if (!overwrite) return { ok: false };
+          }
+        }
+        await invoke('save_show_file', { path: finalPath, json });
+        return { ok: true, path: finalPath };
+      }
+      const res = await fetch(`${apiBase}/api/export/fixture/${encodeURIComponent(fixtureId)}`);
+      if (!res.ok) throw new Error('匯出燈庫檔案失敗');
+      const json = await res.text();
+      const downloadName = `${stemOnly}${meta.ext}`;
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadName;
+      a.click();
+      URL.revokeObjectURL(url);
       return { ok: true, path: downloadName };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -404,6 +460,7 @@ function ensureSplitExtension(rawPath: string, ext: string): string {
     sendCommand,
     sendCommandChecked,
     saveSplitWithDialog,
+    saveFixtureWithDialog,
     loadProjectFileWithDialog,
     loadProjectFileByPath,
     pickAndListFolder,

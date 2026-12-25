@@ -137,8 +137,8 @@ export function FixturePreviewStrip({
             icon={p.icon}
             defIcon={defMap.get(p.fixtureId)?.icon}
             category={defMap.get(p.fixtureId)?.category}
-            size={12}
-            className="shrink-0 opacity-75"
+            size={15}
+            className="shrink-0 opacity-85"
           />
           <span className="truncate">{p.name}</span>
         </div>
@@ -204,8 +204,8 @@ export function FixturePreviewStrip({
             icon={p.icon}
             defIcon={defMap.get(p.fixtureId)?.icon}
             category={defMap.get(p.fixtureId)?.category}
-            size={12}
-            className="shrink-0 opacity-75"
+            size={15}
+            className="shrink-0 opacity-85"
           />
           <span className="truncate">{p.name}</span>
         </div>
@@ -258,8 +258,8 @@ export function FixturePreviewStrip({
             icon={p.icon}
             defIcon={defMap.get(p.fixtureId)?.icon}
             category={defMap.get(p.fixtureId)?.category}
-            size={12}
-            className="shrink-0 opacity-75"
+            size={15}
+            className="shrink-0 opacity-85"
           />
           <span className="truncate">{p.name}</span>
         </div>

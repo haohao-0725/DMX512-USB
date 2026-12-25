@@ -169,7 +169,7 @@ const EDITOR_TEMPLATES: {
       model: '自訂面光燈 2ch',
       category: 'wash',
       emitterType: 'single-color',
-      icon: 'sun',
+      icon: 'wash',
       modes: [
         {
           name: '2CH',
@@ -189,7 +189,7 @@ const EDITOR_TEMPLATES: {
       model: '自訂彩燈 8ch',
       category: 'par',
       emitterType: 'discrete-rgbw',
-      icon: 'circle-dot',
+      icon: 'par-rgbw',
       modes: [
         {
           name: '8CH',
@@ -215,7 +215,7 @@ const EDITOR_TEMPLATES: {
       model: '自訂 Beam 16ch',
       category: 'moving-head',
       emitterType: 'discharge-beam',
-      icon: 'flashlight',
+      icon: 'moving-beam',
       modes: [
         {
           name: '16CH',
@@ -249,7 +249,7 @@ const EDITOR_TEMPLATES: {
       model: '自訂裝置 1ch',
       category: 'other',
       emitterType: 'single-color',
-      icon: 'lightbulb',
+      icon: 'generic',
       modes: [
         {
           name: '1CH',
@@ -402,7 +402,7 @@ export function FixturesPatchView({
   const [defModel, setDefModel] = useState('自訂彩燈 8ch');
   const [defCategory, setDefCategory] = useState<FixtureCategory>('par');
   const [defEmitter, setDefEmitter] = useState<EmitterType>('discrete-rgbw');
-  const [defIcon, setDefIcon] = useState<string | undefined>('circle-dot');
+  const [defIcon, setDefIcon] = useState<string | undefined>('par-rgbw');
   const [defNotes, setDefNotes] = useState('');
   const [defModes, setDefModes] = useState<FixtureMode[]>([
     {
@@ -1016,17 +1016,18 @@ export function FixturesPatchView({
                               value={metaIconDraft}
                               fallbackCategory={def?.category}
                               allowInherit
+                              compact
                               onChange={setMetaIconDraft}
                             />
                           </div>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <span className="h-7 w-7 rounded-md bg-[#141415] border border-[rgba(237,237,237,0.08)] inline-flex items-center justify-center text-[#a1a1a6] shrink-0">
+                            <span className="h-8 w-8 rounded-md bg-[#141415] border border-[rgba(237,237,237,0.08)] inline-flex items-center justify-center text-[#ededed] shrink-0">
                               <FixtureIcon
                                 icon={p.icon}
                                 defIcon={def?.icon}
                                 category={def?.category}
-                                size={15}
+                                size={22}
                               />
                             </span>
                             <div className="min-w-0">
@@ -1160,8 +1161,8 @@ export function FixturesPatchView({
                     className="flex items-center justify-between gap-2 rounded-lg bg-[#141415] border border-[rgba(237,237,237,0.08)] px-3 py-2.5"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="h-8 w-8 rounded-md bg-[#19191b] border border-[rgba(237,237,237,0.08)] inline-flex items-center justify-center text-[#a1a1a6] shrink-0">
-                        <FixtureIcon defIcon={def.icon} category={def.category} size={16} />
+                      <span className="h-9 w-9 rounded-md bg-[#19191b] border border-[rgba(237,237,237,0.08)] inline-flex items-center justify-center text-[#ededed] shrink-0">
+                        <FixtureIcon defIcon={def.icon} category={def.category} size={24} />
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
@@ -1259,7 +1260,7 @@ export function FixturesPatchView({
                     className="flex items-center justify-between gap-2 rounded-md bg-[#141415] border border-[rgba(237,237,237,0.06)] px-2.5 py-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <FixtureIcon defIcon={uf.icon} category={uf.category} size={14} className="text-[#85858b]" />
+                      <FixtureIcon defIcon={uf.icon} category={uf.category} size={18} className="text-[#a1a1a6]" />
                       <span className="text-xs text-[#ededed] truncate">{uf.model}</span>
                     </div>
                     <button

@@ -55,7 +55,7 @@ related: [ADR-0005, SPEC-0003, SPEC-0006]
 | FR-2 | 「新增 Patch」表單預設隱藏 `ID` 與 `Universe`（收進「進階選項」），背景自動產生唯一 kebab-case `ID`；支援一次批次新增 `1..=64` 顆燈具且採原子驗證（任一顆衝突或超過 512 則整批拒絕）。 | must |
 | FR-3 | 新增獨立 `*.dmxfixture.json`（`schemaVersion: 1`, `kind: "dmx-fixture"`）匯出與匯入，相容不含 `kind` 的舊式 `fixtures/generic/*.json`，並整合進資料夾掃描清單（`FolderPanel`）。 | must |
 | FR-4 | 桌面版支援本機個人燈庫目錄（`app_config_dir()/fixtures/`），可保存 / 移除自訂燈庫，啟動與開新空白 Patch 時自動合併載入（不覆蓋當前場次既有定義、不標記 `dirtyPatch`）。 | should |
-| FR-5 | `FixtureDefinition` 與 `PatchedFixture` 新增選填 `icon` 欄位；提供 12 款預設單色線條圖示挑選器（依 `category` 自動預設，未知值優雅退回預設），同步顯示於燈庫、Patch 表格與現場控制預覽條。 | must |
+| FR-5 | `FixtureDefinition` 與 `PatchedFixture` 新增選填 `icon` 欄位；提供 14 款專屬舞台燈具單色 SVG 剪影圖示挑選器（附中文標籤：面光燈、Par 單色、RGBW Par、搖頭 Beam、搖頭 Wash、搖頭 Spot、LED 條燈、頻閃燈、盲光燈、聚光燈、雷射燈、煙霧機、調光器、通用，依 `category` 自動預設並向下相容舊 ID），同步顯示於燈庫、Patch 表格與現場控制預覽條。 | must |
 | FR-6 | Patch 表格支援行內改名與覆寫圖示（保留 `ID` 不變），並使用 `NumericInput` 修改起始位址。 | should |
 | FR-7 | 提供互動式 1–512 通道視覺化佔用條：顯示每顆燈具佔用區段、滑鼠懸停資訊、批次新增預覽範圍（衝突顯示警示色），並可點擊空位帶入起始位址。 | should |
 | FR-8 | 燈庫編輯器補齊 `manufacturer`、多模式（`modes`）新增/切換/刪除、中文角色與類別標籤、以及快速範本（2ch 面光 / 8ch RGBW / 16ch Beam / 空白 1ch）。 | must |
